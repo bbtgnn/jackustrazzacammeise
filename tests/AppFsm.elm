@@ -297,7 +297,7 @@ tests =
                         Expect.all
                             [ \_ -> Expect.equal True (Screen.isOver screen)
                             , \_ -> Expect.equal (Just ended) (Screen.match screen)
-                            , \_ -> Expect.equal (Just endedLocal) (Screen.local screen)
+                            , \_ -> Expect.equal Nothing (Screen.local screen)
                             ]
                             ()
 

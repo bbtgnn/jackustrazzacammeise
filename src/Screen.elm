@@ -394,22 +394,13 @@ over screen =
             Nothing
 
 
+{-| Table play payload only — Over holds a Result projection, not Table models.
+-}
 play : Screen -> Maybe TablePlay
 play screen =
     case screen of
         Table s ->
             Just (untag s)
-
-        Over s ->
-            case untag s of
-                Over.Local rec ->
-                    Just (Local rec.local)
-
-                Over.Host rec ->
-                    Just (Host rec.host)
-
-                Over.Guest rec ->
-                    Just (Guest rec.guest)
 
         _ ->
             Nothing
@@ -424,8 +415,19 @@ match screen =
         Just (Host hostModel) ->
             Just hostModel.match
 
-        _ ->
+        Just (Guest _) ->
             Nothing
+
+        Nothing ->
+            case over screen of
+                Just (Over.Local result) ->
+                    Just result.match
+
+                Just (Over.Host result) ->
+                    Just result.match
+
+                _ ->
+                    Nothing
 
 
 local : Screen -> Maybe LocalTable.Model
@@ -463,6 +465,14 @@ snapshot screen =
     case play screen of
         Just (Guest guestModel) ->
             guestModel.guest.snap
+
+        Nothing ->
+            case over screen of
+                Just (Over.Guest result) ->
+                    result.snap
+
+                _ ->
+                    Nothing
 
         _ ->
             Nothing
@@ -590,7 +600,7 @@ putPlay play_ screen =
             screen
 
 
-{-| Replace Match inside Local/Host Table or Over; no-op otherwise.
+{-| Replace Match inside Local/Host Table or Over Result; no-op otherwise.
 -}
 putMatch : Match.Match -> Screen -> Screen
 putMatch m screen =
@@ -601,11 +611,22 @@ putMatch m screen =
         Just (Host hostModel) ->
             putHost { hostModel | match = m } screen
 
-        _ ->
+        Just (Guest _) ->
             screen
 
+        Nothing ->
+            case over screen of
+                Just (Over.Local result) ->
+                    mapOver (\_ -> Over.Local { result | match = m }) screen
 
-{-| Replace Snapshot inside Guest Table or Over; no-op otherwise.
+                Just (Over.Host result) ->
+                    mapOver (\_ -> Over.Host { result | match = m }) screen
+
+                _ ->
+                    screen
+
+
+{-| Replace Snapshot inside Guest Table or Over Result; no-op otherwise.
 -}
 putSnapshot : Snapshot -> Screen -> Screen
 putSnapshot snap screen =
@@ -623,7 +644,12 @@ putSnapshot snap screen =
                 screen
 
         Nothing ->
-            screen
+            case over screen of
+                Just (Over.Guest result) ->
+                    mapOver (\_ -> Over.Guest { result | snap = Just snap }) screen
+
+                _ ->
+                    screen
 
 
 tag : Screen -> String

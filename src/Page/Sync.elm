@@ -29,6 +29,7 @@ import Local.Settings as Settings exposing (Speed)
 import Online.Connection as Conn
 import Online.Guest as OnlineGuest
 import Online.Protocol as Protocol
+import Page.Over as Over
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
@@ -66,12 +67,17 @@ guestConfig model =
                 Conn.me g.connection
 
             Nothing ->
-                case Screen.lobby model.screen of
-                    Just l ->
-                        Conn.me l.connection
+                case Screen.over model.screen of
+                    Just (Over.Guest result) ->
+                        Conn.me result.session.connection
 
-                    Nothing ->
-                        Nothing
+                    _ ->
+                        case Screen.lobby model.screen of
+                            Just l ->
+                                Conn.me l.connection
+
+                            Nothing ->
+                                Nothing
     }
 
 

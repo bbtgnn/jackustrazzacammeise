@@ -228,17 +228,20 @@ handleOver msgs overMsg model =
                                 Nothing ->
                                     ( model1, mapped )
 
-                        Over.Host { host } ->
+                        Over.Host hostResult ->
                             let
+                                host0 =
+                                    Over.hydrateHost hostResult
+
                                 ( host1, hcmd ) =
-                                    HostOut.rematch (Sync.hostConfig model1) model1.env.settings model1.env.seed host
+                                    HostOut.rematch (Sync.hostConfig model1) model1.env.settings model1.env.seed host0
                             in
                             case Screen.rematchHost host1 model1.screen of
                                 Just screen ->
-                                    Sync.applyHost { model1 | screen = screen } (Just host) host1 hcmd msgs.host
+                                    Sync.applyHost { model1 | screen = screen } (Just host0) host1 hcmd msgs.host
 
                                 Nothing ->
-                                    Sync.applyHost model1 (Just host) host1 hcmd msgs.host
+                                    Sync.applyHost model1 (Just host0) host1 hcmd msgs.host
 
                         Over.Guest _ ->
                             ( model1, mapped )
@@ -297,6 +300,26 @@ handlePeer msgs value model =
             Nothing ->
                 ( model, Cmd.none )
 
+    else if Screen.isOver model.screen then
+        case Screen.over model.screen of
+            Just (Over.Guest guestResult) ->
+                let
+                    guest0 =
+                        Over.hydrateGuest guestResult
+                in
+                applyGuestOut msgs
+                    model
+                    (GuestOut.handlePeer (Sync.guestConfig model)
+                        model.env.settings
+                        model.env.seed
+                        msgs.hostGoneCheck
+                        value
+                        guest0
+                    )
+
+            _ ->
+                ( model, Cmd.none )
+
     else
         ( model, Cmd.none )
 
@@ -315,12 +338,20 @@ leaveOnline model msgs =
                             g.connection
 
                         Nothing ->
-                            case Screen.lobby model.screen of
-                                Just l ->
-                                    l.connection
+                            case Screen.over model.screen of
+                                Just (Over.Host hostResult) ->
+                                    hostResult.rematch.session.connection
 
-                                Nothing ->
-                                    Conn.idle
+                                Just (Over.Guest guestResult) ->
+                                    guestResult.session.connection
+
+                                _ ->
+                                    case Screen.lobby model.screen of
+                                        Just l ->
+                                            l.connection
+
+                                        Nothing ->
+                                            Conn.idle
 
         leaveCmd =
             case Conn.role connection of
@@ -353,8 +384,21 @@ applyGuestOut msgs model out =
     case out of
         GuestOut.Stay guest1 gcmd extra ->
             let
+                prevGuest =
+                    case Screen.guest model.screen of
+                        Just g ->
+                            Just g
+
+                        Nothing ->
+                            case Screen.over model.screen of
+                                Just (Over.Guest result) ->
+                                    Just (Over.hydrateGuest result)
+
+                                _ ->
+                                    Nothing
+
                 ( m2, cmd ) =
-                    Sync.applyGuest model (Screen.guest model.screen) guest1 gcmd msgs.guest
+                    Sync.applyGuest model prevGuest guest1 gcmd msgs.guest
             in
             ( m2, Cmd.batch [ cmd, extra ] )
 

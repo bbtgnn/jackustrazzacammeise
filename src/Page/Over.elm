@@ -1,25 +1,26 @@
 module Page.Over exposing
-    ( Model(..)
+    ( GuestResult
+    , HostResult
+    , LocalResult
+    , Model(..)
     , Msg(..)
     , Out(..)
+    , RematchSeed
     , ViewConfig
     , fromGuest
     , fromHost
     , fromLocal
-    , guestOf
-    , hostOf
-    , localOf
-    , mapGuest
-    , mapHost
-    , mapLocal
-    , matchOf
-    , snapshotOf
+    , hydrateGuest
+    , hydrateHost
     , subscriptions
     , update
     , view
     )
 
 {-| Result screen for Local / Host / Guest. Owns rematch / quit / leave intents.
+
+Projects Table endings into a slim Result (+ Host rematch seed); does not hang
+full Local/Host/Guest Table models.
 -}
 
 import Anim.Engine.Transition as Transition
@@ -29,7 +30,9 @@ import Html.Attributes as Attr
 import Html.Events as Events
 import Local.Fx as Fx
 import Local.Settings exposing (Speed)
+import Online.Host as Host
 import Online.Protocol exposing (Snapshot)
+import Online.Session as OnlineSession
 import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
@@ -41,108 +44,121 @@ import Page.Table.Shared as Shared
 -- MODEL
 
 
+type alias LocalResult =
+    { winnerName : Maybe String
+    , match : Match.Match
+    , fxOverlay : Fx.Overlay
+    }
+
+
+{-| Fields HostOut.rematch needs besides Result.match (seat names / presence plans).
+-}
+type alias RematchSeed =
+    { session : OnlineSession.Model
+    , bindings : List Host.Binding
+    , cpuFill : Int
+    , scheduleId : Int
+    , fxGen : Int
+    }
+
+
+type alias HostResult =
+    { winnerName : Maybe String
+    , match : Match.Match
+    , fxOverlay : Fx.Overlay
+    , rematch : RematchSeed
+    }
+
+
+type alias GuestResult =
+    { winnerName : Maybe String
+    , snap : Maybe Snapshot
+    , fxOverlay : Fx.Overlay
+    , session : OnlineSession.Model
+    }
+
+
 type Model
-    = Local { local : LocalTable.Model }
-    | Host { host : HostTable.Model }
-    | Guest { guest : GuestTable.Model }
+    = Local LocalResult
+    | Host HostResult
+    | Guest GuestResult
 
 
 fromLocal : LocalTable.Model -> Model
 fromLocal local =
-    Local { local = local }
+    Local
+        { winnerName = local.winnerName
+        , match = local.match
+        , fxOverlay = local.fxOverlay
+        }
 
 
 fromHost : HostTable.Model -> Model
 fromHost host =
-    Host { host = host }
+    Host
+        { winnerName = host.winnerName
+        , match = host.match
+        , fxOverlay = host.fxOverlay
+        , rematch =
+            { session = HostTable.sessionOf host
+            , bindings = host.bindings
+            , cpuFill = host.cpuFill
+            , scheduleId = host.scheduleId
+            , fxGen = host.fxGen
+            }
+        }
 
 
 fromGuest : GuestTable.Model -> Model
 fromGuest guest =
-    Guest { guest = guest }
+    Guest
+        { winnerName = guest.winnerName
+        , snap = guest.guest.snap
+        , fxOverlay = guest.fxOverlay
+        , session = GuestTable.sessionOf guest
+        }
 
 
-localOf : Model -> Maybe LocalTable.Model
-localOf model =
-    case model of
-        Local { local } ->
-            Just local
+{-| Rebuild a Host Table stub from Result + RematchSeed for HostOut.rematch / leave.
+-}
+hydrateHost : HostResult -> HostTable.Model
+hydrateHost result =
+    let
+        seed =
+            result.rematch
 
-        _ ->
-            Nothing
-
-
-hostOf : Model -> Maybe HostTable.Model
-hostOf model =
-    case model of
-        Host { host } ->
-            Just host
-
-        _ ->
-            Nothing
-
-
-guestOf : Model -> Maybe GuestTable.Model
-guestOf model =
-    case model of
-        Guest { guest } ->
-            Just guest
-
-        _ ->
-            Nothing
+        base =
+            HostTable.withSession seed.session HostTable.emptyModel
+    in
+    { base
+        | match = result.match
+        , winnerName = result.winnerName
+        , fxOverlay = result.fxOverlay
+        , bindings = seed.bindings
+        , cpuFill = seed.cpuFill
+        , scheduleId = seed.scheduleId
+        , fxGen = seed.fxGen
+    }
 
 
-matchOf : Model -> Maybe Match.Match
-matchOf model =
-    case model of
-        Local { local } ->
-            Just local.match
+{-| Rebuild a Guest Table model from Result so Over can run GuestOut peer I/O.
+-}
+hydrateGuest : GuestResult -> GuestTable.Model
+hydrateGuest result =
+    let
+        base =
+            case result.snap of
+                Just snap ->
+                    GuestTable.withSnapshot snap
 
-        Host { host } ->
-            Just host.match
-
-        Guest _ ->
-            Nothing
-
-
-snapshotOf : Model -> Maybe Snapshot
-snapshotOf model =
-    case model of
-        Guest { guest } ->
-            guest.guest.snap
-
-        _ ->
-            Nothing
-
-
-mapLocal : (LocalTable.Model -> LocalTable.Model) -> Model -> Model
-mapLocal f model =
-    case model of
-        Local { local } ->
-            Local { local = f local }
-
-        _ ->
-            model
-
-
-mapHost : (HostTable.Model -> HostTable.Model) -> Model -> Model
-mapHost f model =
-    case model of
-        Host { host } ->
-            Host { host = f host }
-
-        _ ->
-            model
-
-
-mapGuest : (GuestTable.Model -> GuestTable.Model) -> Model -> Model
-mapGuest f model =
-    case model of
-        Guest { guest } ->
-            Guest { guest = f guest }
-
-        _ ->
-            model
+                Nothing ->
+                    GuestTable.emptyModel
+    in
+    GuestTable.withSession result.session
+        { base
+            | winnerName = result.winnerName
+            , fxOverlay = result.fxOverlay
+        }
 
 
 
@@ -209,7 +225,7 @@ subscriptions _ =
 view : ViewConfig msg -> Model -> Html msg
 view cfg model =
     case model of
-        Local { local } ->
+        Local local ->
             viewMatch cfg
                 { winnerName = local.winnerName
                 , match = Just local.match
@@ -218,7 +234,7 @@ view cfg model =
                 , fxOverlay = local.fxOverlay
                 }
 
-        Host { host } ->
+        Host host ->
             viewMatch cfg
                 { winnerName = host.winnerName
                 , match = Just host.match
@@ -227,7 +243,7 @@ view cfg model =
                 , fxOverlay = host.fxOverlay
                 }
 
-        Guest { guest } ->
+        Guest guest ->
             viewGuest cfg guest
 
 
@@ -310,14 +326,14 @@ viewMatch cfg state =
         ]
 
 
-viewGuest : ViewConfig msg -> GuestTable.Model -> Html msg
-viewGuest cfg guestModel =
+viewGuest : ViewConfig msg -> GuestResult -> Html msg
+viewGuest cfg guestResult =
     let
         snap =
-            guestModel.guest.snap
+            guestResult.snap
 
         winnerName =
-            guestModel.winnerName
+            guestResult.winnerName
 
         w =
             case snap of
@@ -359,7 +375,7 @@ viewGuest cfg guestModel =
                     ""
 
         fxChrome =
-            { fxOverlay = guestModel.fxOverlay
+            { fxOverlay = guestResult.fxOverlay
             , motion = cfg.motion
             , reducedMotion = cfg.reducedMotion
             , settingsTk = cfg.settingsTk

@@ -212,13 +212,27 @@ update msg model =
             Route.handlePeer msgs value model
 
         HostGoneCheck token ->
-            case Screen.guest model.screen of
-                Just guest0 ->
-                    case GuestOut.checkHostGone model.env.settings model.env.seed token guest0 of
+            let
+                guest0 =
+                    case Screen.guest model.screen of
+                        Just g ->
+                            Just g
+
+                        Nothing ->
+                            case Screen.over model.screen of
+                                Just (Over.Guest result) ->
+                                    Just (Over.hydrateGuest result)
+
+                                _ ->
+                                    Nothing
+            in
+            case guest0 of
+                Just g0 ->
+                    case GuestOut.checkHostGone model.env.settings model.env.seed token g0 of
                         GuestOut.Stay g1 gcmd extra ->
                             let
                                 ( m2, cmd ) =
-                                    Sync.applyGuest model (Just guest0) g1 gcmd GuestMsg
+                                    Sync.applyGuest model (Just g0) g1 gcmd GuestMsg
                             in
                             ( m2, Cmd.batch [ cmd, extra ] )
 
