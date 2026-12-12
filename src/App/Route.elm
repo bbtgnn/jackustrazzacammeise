@@ -394,8 +394,14 @@ guestRequestPause model msgs =
     case Screen.query model.screen of
         Screen.AtTable (Screen.Guest guest0) ->
             let
+                chrome =
+                    guest0.chrome
+
+                guest1 =
+                    { guest0 | chrome = { chrome | menuOpen = False } }
+
                 ( m2, cmd ) =
-                    TableDriver.applyGuest model (Just guest0) { guest0 | menuOpen = False } Cmd.none msgs.guest
+                    TableDriver.applyGuest model (Just guest0) guest1 Cmd.none msgs.guest
             in
             ( m2, Cmd.batch [ cmd, Ports.peerCmd (OnlineGuest.encodeEmitAct Protocol.Pause) ] )
 
@@ -423,14 +429,14 @@ hostGoneCheck token model msgs =
     case Screen.currentGuest model.screen of
         Just g0 ->
             case GuestLink.checkHostGone model.env.settings model.env.seed token g0 of
-                GuestLink.Stay g1 gcmd extra ->
+                GuestTable.Stay g1 gcmd extra ->
                     let
                         ( m2, cmd ) =
                             TableDriver.applyGuest model (Just g0) g1 gcmd msgs.guest
                     in
                     ( m2, Cmd.batch [ cmd, extra ] )
 
-                GuestLink.BackToLobby lobby ->
+                GuestTable.BackToLobby lobby ->
                     ( { model | screen = enterLobbyOrReset lobby model.screen }
                     , Cmd.none
                     )
@@ -486,17 +492,17 @@ leaveOnline model msgs =
     ( { model | screen = nextScreen }, leaveCmd )
 
 
-applyGuestLink : Msgs msg -> Root -> GuestLink.Outcome msg -> ( Root, Cmd msg )
+applyGuestLink : Msgs msg -> Root -> GuestTable.Outcome msg -> ( Root, Cmd msg )
 applyGuestLink msgs model out =
     case out of
-        GuestLink.Stay guest1 gcmd extra ->
+        GuestTable.Stay guest1 gcmd extra ->
             let
                 ( m2, cmd ) =
                     TableDriver.applyGuest model (Screen.currentGuest model.screen) guest1 gcmd msgs.guest
             in
             ( m2, Cmd.batch [ cmd, extra ] )
 
-        GuestLink.BackToLobby lobby ->
+        GuestTable.BackToLobby lobby ->
             ( { model | screen = enterLobbyOrReset lobby model.screen }
             , Cmd.none
             )

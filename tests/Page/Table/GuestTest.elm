@@ -49,9 +49,9 @@ applyTests =
                         Expect.all
                             [ \_ -> Expect.equal (Just snap) model1.guest.snap
                             , \_ -> Expect.equal True hasMedia
-                            , \_ -> Expect.equal snap.lg model1.log
-                            , \_ -> Expect.equal snap.tl model1.tLeft
-                            , \_ -> Expect.equal False model1.paused
+                            , \_ -> Expect.equal snap.lg model1.chrome.log
+                            , \_ -> Expect.equal snap.tl model1.chrome.tLeft
+                            , \_ -> Expect.equal False model1.chrome.paused
                             ]
                             ()
 
@@ -135,13 +135,16 @@ humanTapTests =
 clockTests : Test
 clockTests =
     describe "Clock"
-        [ test "ticks displayTl into Model.tLeft" <|
+        [ test "ticks displayTl into chrome.tLeft" <|
             \_ ->
                 let
                     model0 =
                         let
                             m =
                                 GuestTable.emptyModel
+
+                            chrome =
+                                m.chrome
                         in
                         { m
                             | guest =
@@ -150,7 +153,7 @@ clockTests =
                                 , snap = Just baseSnap
                                 , displayTl = 10
                                 }
-                            , tLeft = 10
+                            , chrome = { chrome | tLeft = 10 }
                         }
 
                     ( model1, effects ) =
@@ -158,7 +161,7 @@ clockTests =
                 in
                 Expect.all
                     [ \_ -> Expect.equal 8 model1.guest.displayTl
-                    , \_ -> Expect.equal 8 model1.tLeft
+                    , \_ -> Expect.equal 8 model1.chrome.tLeft
                     , \_ -> Expect.equal [] effects
                     ]
                     ()

@@ -112,9 +112,9 @@ fromHost host =
 fromGuest : GuestTable.Model -> Model
 fromGuest guest =
     Guest
-        { winnerName = guest.winnerName
+        { winnerName = guest.chrome.winnerName
         , snap = guest.guest.snap
-        , fxOverlay = guest.fxOverlay
+        , fxOverlay = guest.chrome.fxOverlay
         , presence = guest.presence
         }
 
@@ -168,10 +168,17 @@ hydrateGuest result =
                 Nothing ->
                     GuestTable.emptyModel
     in
+    let
+        chrome =
+            base.chrome
+    in
     { base
         | presence = result.presence
-        , winnerName = result.winnerName
-        , fxOverlay = result.fxOverlay
+        , chrome =
+            { chrome
+                | winnerName = result.winnerName
+                , fxOverlay = result.fxOverlay
+            }
     }
 
 

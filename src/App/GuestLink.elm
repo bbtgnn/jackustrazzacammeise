@@ -1,10 +1,10 @@
 module App.GuestLink exposing
-    ( Outcome(..)
+    ( Outcome
     , checkHostGone
     , handlePeer
     )
 
-{-| Guest online I/O: apply host `st`, peers/host-gone watch, lobby restore.
+{-| Guest online I/O: wire decode + presence PeerOut; st/peer/host-gone Commit live in `Page.Table.Guest`.
 Route crosses `Outcome` only for the guest role. Peer policy lives in `Online.Presence`.
 -}
 
@@ -13,25 +13,16 @@ import Online.Connection as Conn exposing (Event(..))
 import Online.GuestMirror as Guest
 import Online.HostRules as Host
 import Online.Presence as OnlinePresence
-import Page.Lobby as Lobby
 import Page.Table.Guest as GuestTable
 import Settings exposing (Settings)
-import Task
-import Time
 
 
 
--- OUTCOME
+-- OUTCOME (re-export Guest TEA)
 
 
-type Outcome msg
-    = Stay GuestTable.Model (Cmd GuestTable.Msg) (Cmd msg)
-    | BackToLobby Lobby.Model
-
-
-stay : GuestTable.Model -> Cmd GuestTable.Msg -> Outcome msg
-stay model cmd =
-    Stay model cmd Cmd.none
+type alias Outcome msg =
+    GuestTable.Outcome msg
 
 
 
@@ -48,15 +39,15 @@ handlePeer cfg settings seed hostGoneMsg value guest0 =
             handlePeersWire settings seed hostGoneMsg value guest0
 
         Ok "act" ->
-            stay guest0 Cmd.none
+            GuestTable.Stay guest0 Cmd.none Cmd.none
 
         _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Err _ ->
-                    stay guest0 Cmd.none
+                    GuestTable.Stay guest0 Cmd.none Cmd.none
 
                 Ok event ->
-                    applyPeerOut settings
+                    GuestTable.applyPeer settings
                         seed
                         guest0
                         (OnlinePresence.handleGuestPeer
@@ -70,46 +61,10 @@ handleSt : GuestTable.Config -> Settings -> Int -> Decode.Value -> GuestTable.Mo
 handleSt cfg settings seed value guest0 =
     case Decode.decodeValue Guest.decodeStMsg value of
         Err _ ->
-            stay guest0 Cmd.none
+            GuestTable.Stay guest0 Cmd.none Cmd.none
 
         Ok msg ->
-            let
-                fromHost =
-                    case Conn.hostPeer guest0.presence.connection of
-                        Just hp ->
-                            msg.peer == hp
-
-                        Nothing ->
-                            True
-            in
-            if not fromHost then
-                stay guest0 Cmd.none
-
-            else
-                case GuestTable.apply msg.snap cfg guest0 of
-                    GuestTable.Closed ->
-                        BackToLobby (closedLobby settings seed guest0 "Tavolo chiuso.")
-
-                    GuestTable.Ignored ->
-                        stay guest0 Cmd.none
-
-                    GuestTable.Invalid ->
-                        stay guest0 Cmd.none
-
-                    GuestTable.Applied guest1 effects ->
-                        let
-                            conn1 =
-                                if Conn.isLobby guest1.presence.connection then
-                                    Conn.step MatchStarted guest1.presence.connection
-                                        |> Maybe.withDefault guest1.presence.connection
-
-                                else
-                                    guest1.presence.connection
-
-                            guest2 =
-                                mapGuestPresence (\p -> { p | connection = conn1, onlineStatus = "" }) guest1
-                        in
-                        stay guest2 (GuestTable.effectsToCmd effects)
+            GuestTable.applySt cfg settings seed msg guest0
 
 
 handlePeersWire : Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> Outcome msg
@@ -118,7 +73,7 @@ handlePeersWire settings seed hostGoneMsg value guest0 =
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
-                    applyPeerOut settings
+                    GuestTable.applyPeer settings
                         seed
                         guest0
                         (OnlinePresence.handleGuestPeer
@@ -128,10 +83,10 @@ handlePeersWire settings seed hostGoneMsg value guest0 =
                         )
 
                 _ ->
-                    stay guest0 Cmd.none
+                    GuestTable.Stay guest0 Cmd.none Cmd.none
 
         Ok delta ->
-            applyPeerOut settings
+            GuestTable.applyPeer settings
                 seed
                 guest0
                 (OnlinePresence.handleGuestPeer
@@ -149,69 +104,6 @@ peerCtx settings seed hostGoneMsg =
     }
 
 
-applyPeerOut : Settings -> Int -> GuestTable.Model -> OnlinePresence.PeerOut OnlinePresence.GuestIntent msg -> Outcome msg
-applyPeerOut settings seed guest0 out =
-    let
-        guest1 =
-            { guest0 | presence = out.presence }
-    in
-    case out.intent of
-        OnlinePresence.GuestContinue ->
-            Stay guest1 Cmd.none out.cmd
-
-        OnlinePresence.GuestPublishPresence ->
-            Stay guest1
-                (Task.perform (\p -> GuestTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now)
-                out.cmd
-
-        OnlinePresence.ReturnToLobby status ->
-            BackToLobby (closedLobby settings seed guest1 status)
-
-
 checkHostGone : Settings -> Int -> Int -> GuestTable.Model -> Outcome msg
 checkHostGone settings seed token guest0 =
-    case OnlinePresence.checkGone token guest0.presence of
-        OnlinePresence.Ignore ->
-            stay guest0 Cmd.none
-
-        OnlinePresence.Disarm presence1 ->
-            stay { guest0 | presence = presence1 } Cmd.none
-
-        OnlinePresence.Confirmed presence1 ->
-            BackToLobby
-                (closedLobby settings
-                    seed
-                    { guest0 | presence = presence1 }
-                    "Il banco ha lasciato la partita."
-                )
-
-
-
--- LOBBY
-
-
-mapGuestPresence : (OnlinePresence.Presence -> OnlinePresence.Presence) -> GuestTable.Model -> GuestTable.Model
-mapGuestPresence f guest0 =
-    let
-        p =
-            guest0.presence
-    in
-    { guest0 | presence = f p }
-
-
-closedLobby : Settings -> Int -> GuestTable.Model -> String -> Lobby.Model
-closedLobby settings seed guestModel status =
-    let
-        wire =
-            OnlinePresence.clearWatch (OnlinePresence.stepClosed guestModel.presence)
-
-        lobby0 =
-            Lobby.init { oname = settings.oname, seed = seed }
-    in
-    { lobby0
-        | presence =
-            { wire
-                | onlineStatus = status
-            }
-        , guest = Guest.init
-    }
+    GuestTable.checkHostGone settings seed token guest0

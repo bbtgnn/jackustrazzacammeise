@@ -169,10 +169,10 @@ applyGuest model prev guest1 cmd toMsg =
                     False
 
         prevOverlay =
-            Maybe.map .fxOverlay prev |> Maybe.withDefault Overlay.emptyOverlay
+            Maybe.map (.chrome >> .fxOverlay) prev |> Maybe.withDefault Overlay.emptyOverlay
 
         overlay =
-            guest1.fxOverlay
+            guest1.chrome.fxOverlay
 
         motion =
             model.env.motion
@@ -209,9 +209,9 @@ applyGuest model prev guest1 cmd toMsg =
                 |> (\ms ->
                         let
                             wasOpen =
-                                Maybe.map .menuOpen prev |> Maybe.withDefault False
+                                Maybe.map (.chrome >> .menuOpen) prev |> Maybe.withDefault False
                         in
-                        if guest1.menuOpen && not wasOpen then
+                        if guest1.chrome.menuOpen && not wasOpen then
                             Motion.bumpModal ms
 
                         else
