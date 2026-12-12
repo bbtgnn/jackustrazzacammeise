@@ -37,6 +37,7 @@ import Online.Connection as Conn exposing (Connection, Role(..))
 import Online.Host as Host
 import Online.Protocol as Protocol
 import Online.Session as OnlineSession
+import Online.Snapshot as Snapshot
 import Page.Table.Felt as Felt
 import Page.Table.Pacing as Pacing
 import Ports
@@ -460,7 +461,7 @@ broadcast : Config -> Model -> ( Model, Cmd Msg )
 broadcast cfg model =
     let
         ( snap, seq1 ) =
-            Host.makeSnapshot
+            Snapshot.makeSnapshot
                 { match = model.match
                 , bindings = model.bindings
                 , episode = model.episode

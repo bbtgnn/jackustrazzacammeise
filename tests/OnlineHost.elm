@@ -10,6 +10,7 @@ import Json.Encode as Encode
 import Local.Session as Session
 import Online.Host as Host
 import Online.Protocol as Protocol exposing (Action(..))
+import Online.Snapshot as Snapshot
 import Test exposing (Test, describe, test)
 
 
@@ -37,7 +38,7 @@ tests =
         [ leaveRejoinTests
         , actMappingTests
         , lobbyRematchTests
-        , snapshotWireTests
+        , encodeEmitStTests
         ]
 
 
@@ -360,46 +361,14 @@ lobbyRematchTests =
         ]
 
 
-snapshotWireTests : Test
-snapshotWireTests =
-    describe "makeSnapshot / encodeEmitSt"
-        [ test "makeSnapshot bumps seq and embeds peer pe from bindings" <|
-            \_ ->
-                let
-                    ( snap, seq1 ) =
-                        Host.makeSnapshot
-                            { match = twoHumanMatch
-                            , bindings = bindingsTwo
-                            , episode = "ep1"
-                            , seq = 0
-                            , tk = "norm"
-                            , tLeft = 90
-                            , paused = False
-                            , pauseSeat = -1
-                            , modal = False
-                            , log = [ "inizio" ]
-                            , afkLeft = Nothing
-                            , waitSeq = 0
-                            , fx = []
-                            , go = Nothing
-                            }
-                in
-                Expect.all
-                    [ \_ -> Expect.equal 1 seq1
-                    , \_ -> Expect.equal 1 snap.s
-                    , \_ -> Expect.equal "ep1" snap.e
-                    , \_ ->
-                        Expect.equal
-                            [ Just "host-id", Just "guest-id" ]
-                            (List.map .pe snap.pl)
-                    , \_ -> Expect.equal False (List.head snap.pl |> Maybe.map .cpu |> Maybe.withDefault True)
-                    ]
-                    ()
-        , test "encodeEmitSt wraps trimmed st for peerCmd" <|
+encodeEmitStTests : Test
+encodeEmitStTests =
+    describe "encodeEmitSt"
+        [ test "encodeEmitSt wraps trimmed st for peerCmd" <|
             \_ ->
                 let
                     ( snap, _ ) =
-                        Host.makeSnapshot
+                        Snapshot.makeSnapshot
                             { match = twoHumanMatch
                             , bindings = bindingsTwo
                             , episode = "e"
