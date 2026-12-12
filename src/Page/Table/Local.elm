@@ -20,7 +20,6 @@ Pure play loop is `begin`/`step` + Effect (test seam); `update` maps Effect → 
 
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
-import Browser.Events
 import Domain.Match as Match exposing (Match, Phase(..), Prompt(..), RegStage(..))
 import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
 import Html as Html
@@ -35,6 +34,7 @@ import Page.Table.Shared as Shared
 import Ports
 import Process
 import Task
+import Time
 
 
 
@@ -47,6 +47,7 @@ type alias Model =
     , menuOpen : Bool
     , tLeft : Float
     , scheduleId : Int
+    , scheduleLeft : Maybe Float
     , afkLeft : Maybe Float
     , swapSel : Maybe Int
     , winnerName : Maybe String
@@ -91,6 +92,7 @@ withMatch m =
     , menuOpen = False
     , tLeft = toFloat (Match.timerSet m)
     , scheduleId = 0
+    , scheduleLeft = Nothing
     , afkLeft = Nothing
     , swapSel = Nothing
     , winnerName = Nothing
@@ -209,6 +211,7 @@ begin cfg seed =
             , menuOpen = False
             , tLeft = toFloat (Match.timerSet m0)
             , scheduleId = sid
+            , scheduleLeft = Just 900
             , afkLeft = Nothing
             , swapSel = Nothing
             , winnerName = Nothing
@@ -282,8 +285,33 @@ update msg cfg model =
     let
         ( model1, effects ) =
             step msg cfg model
+
+        -- Arm schedule on the animation-frame clock (same lifeline as tLeft).
+        -- Process.sleep is heavily throttled in unfocused tabs while rAF may still
+        -- run, which froze Match after Tempo scaduto under browser automation.
+        model2 =
+            armSchedule effects model1
     in
-    ( model1, mapEffects effects )
+    ( model2, mapEffects effects )
+
+
+armSchedule : List Effect -> Model -> Model
+armSchedule effects model =
+    List.foldl
+        (\e m ->
+            case e of
+                Schedule sid ms ->
+                    if sid == m.scheduleId then
+                        { m | scheduleLeft = Just (toFloat ms) }
+
+                    else
+                        m
+
+                _ ->
+                    m
+        )
+        model
+        effects
 
 
 mapEffects : List Effect -> Cmd Msg
@@ -292,9 +320,8 @@ mapEffects effects =
         |> List.map
             (\e ->
                 case e of
-                    Schedule sid ms ->
-                        Process.sleep (toFloat ms)
-                            |> Task.perform (\_ -> Scheduled sid)
+                    Schedule _ _ ->
+                        Cmd.none
 
                     Media vals ->
                         vals
@@ -313,7 +340,9 @@ mapEffects effects =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Browser.Events.onAnimationFrameDelta Clock
+    -- Time.every (not rAF): unfocused/automation tabs often freeze animation
+    -- frames while still delivering timers, which left Match stuck on CPU steps.
+    Time.every 50 (\_ -> Clock 50)
 
 
 
@@ -495,6 +524,12 @@ afterMatch cfg prevModel m reschedule =
                 | match = m
                 , winnerName = winnerName
                 , scheduleId = sid
+                , scheduleLeft =
+                    if over || not reschedule || prevModel.paused then
+                        Nothing
+
+                    else
+                        prevModel.scheduleLeft
                 , afkLeft = Nothing
                 , swapSel =
                     if Match.prompt m == Nothing then
@@ -592,7 +627,7 @@ tickClock dtMs cfg model =
             model.match
     in
     if Match.isOver m then
-        ( model, [] )
+        ( { model | scheduleLeft = Nothing }, [] )
 
     else if model.paused then
         case model.afkLeft of
@@ -611,59 +646,81 @@ tickClock dtMs cfg model =
                 ( model, [] )
 
     else
-        case model.afkLeft of
+        case model.scheduleLeft of
             Just left ->
                 let
                     left1 =
                         left - dtMs
                 in
                 if left1 <= 0 then
-                    if Match.isWaiting m then
-                        afterMatch cfg
-                            { model
-                                | log =
-                                    pushLog
-                                        (Session.afkWaitLog (Session.seatName m (Match.nextSeat m)))
-                                        model.log
-                            }
-                            (Match.apply Match.ExpireAfk m)
-                            True
-
-                    else if Match.prompt m /= Nothing then
-                        let
-                            nm =
-                                Session.promptSeat m
-                                    |> Maybe.map (Session.seatName m)
-                                    |> Maybe.withDefault "Qualcuno"
-                        in
-                        afterMatch cfg
-                            { model | log = pushLog (Session.afkPromptLog nm) model.log }
-                            (Match.apply Match.ExpireAfk m)
-                            True
-
-                    else
-                        ( { model | afkLeft = Nothing }, [] )
+                    runSchedule cfg { model | scheduleLeft = Nothing }
 
                 else
-                    ( { model | afkLeft = Just left1 }, [] )
+                    tickClockBody dtMs cfg { model | scheduleLeft = Just left1 }
 
             Nothing ->
-                if Match.timerExpired m || Match.phase m /= Match.Play || model.menuOpen then
-                    ( model, [] )
+                tickClockBody dtMs cfg model
+
+
+tickClockBody : Float -> Config -> Model -> ( Model, List Effect )
+tickClockBody dtMs cfg model =
+    let
+        m =
+            model.match
+    in
+    case model.afkLeft of
+        Just left ->
+            let
+                left1 =
+                    left - dtMs
+            in
+            if left1 <= 0 then
+                if Match.isWaiting m then
+                    afterMatch cfg
+                        { model
+                            | log =
+                                pushLog
+                                    (Session.afkWaitLog (Session.seatName m (Match.nextSeat m)))
+                                    model.log
+                        }
+                        (Match.apply Match.ExpireAfk m)
+                        True
+
+                else if Match.prompt m /= Nothing then
+                    let
+                        nm =
+                            Session.promptSeat m
+                                |> Maybe.map (Session.seatName m)
+                                |> Maybe.withDefault "Qualcuno"
+                    in
+                    afterMatch cfg
+                        { model | log = pushLog (Session.afkPromptLog nm) model.log }
+                        (Match.apply Match.ExpireAfk m)
+                        True
 
                 else
-                    let
-                        t1 =
-                            model.tLeft - dtMs / 1000
-                    in
-                    if t1 <= 0 then
-                        afterMatch cfg
-                            { model | tLeft = 0, log = pushLog "Tempo scaduto!" model.log }
-                            (Match.apply Match.ExpireTimer m)
-                            True
+                    ( { model | afkLeft = Nothing }, [] )
 
-                    else
-                        ( { model | tLeft = t1 }, [] )
+            else
+                ( { model | afkLeft = Just left1 }, [] )
+
+        Nothing ->
+            if Match.timerExpired m || Match.phase m /= Match.Play || model.menuOpen then
+                ( model, [] )
+
+            else
+                let
+                    t1 =
+                        model.tLeft - dtMs / 1000
+                in
+                if t1 <= 0 then
+                    afterMatch cfg
+                        { model | tLeft = 0, log = pushLog "Tempo scaduto!" model.log }
+                        (Match.apply Match.ExpireTimer m)
+                        True
+
+                else
+                    ( { model | tLeft = t1 }, [] )
 
 
 

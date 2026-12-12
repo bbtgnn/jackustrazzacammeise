@@ -1,0 +1,428 @@
+module Page.Route exposing
+    ( Msgs
+    , handleLobby
+    , handleOver
+    , handlePeer
+    , handleSetup
+    , leaveOnline
+    )
+
+{-| Screen transition handlers extracted from Main.
+-}
+
+import Env exposing (Env)
+import Json.Decode as Decode
+import Local.Settings as Settings
+import Online.Connection as Conn exposing (Role(..))
+import Online.Runtime as Runtime
+import Page.Lobby as Lobby
+import Page.Over as Over
+import Page.Setup as Setup
+import Page.Sync as Sync
+import Page.Table.Guest as GuestTable
+import Page.Table.Host as HostTable
+import Page.Table.Local as LocalTable
+import Ports
+import Screen
+
+
+type alias Root =
+    { env : Env
+    , screen : Screen.Screen
+    }
+
+
+type alias Msgs msg =
+    { setup : Setup.Msg -> msg
+    , lobby : Lobby.Msg -> msg
+    , local : LocalTable.Msg -> msg
+    , host : HostTable.Msg -> msg
+    , guest : GuestTable.Msg -> msg
+    , over : Over.Msg -> msg
+    , hostGoneCheck : Int -> msg
+    }
+
+
+handleSetup : Msgs msg -> Setup.Msg -> Root -> ( Root, Cmd msg )
+handleSetup msgs setupMsg model =
+    case Screen.setupModel model.screen of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just setup0 ->
+            let
+                ( setup1, intent ) =
+                    Setup.update setupMsg setup0
+
+                env =
+                    model.env
+
+                model1 =
+                    { model
+                        | env = { env | settings = setup1.settings }
+                        , screen = Screen.setup setup1
+                    }
+            in
+            case intent of
+                Setup.NoIntent ->
+                    if isSettingsMsg setupMsg then
+                        ( model1, Ports.settingsSave (Settings.encode model1.env.settings) )
+
+                    else
+                        ( model1, Cmd.none )
+
+                Setup.RequestStartLocal ->
+                    if setup1.mode /= Setup.Local then
+                        ( model1, Cmd.none )
+
+                    else
+                        let
+                            ( local1, effects ) =
+                                LocalTable.begin (Sync.localConfig model1) model1.env.seed
+                        in
+                        Sync.applyLocal model1 Nothing local1 (Sync.localEffectsToCmd effects) msgs.local
+
+                Setup.RequestEnterLobby ->
+                    let
+                        lobby =
+                            Lobby.init { oname = model1.env.settings.oname, seed = model1.env.seed }
+
+                        settings1 =
+                            let
+                                s =
+                                    model1.env.settings
+                            in
+                            { s | mode = "online" }
+                    in
+                    case Screen.enterLobby lobby model1.screen of
+                        Just screen ->
+                            let
+                                env1 =
+                                    model1.env
+                            in
+                            ( { model1
+                                | screen = screen
+                                , env = { env1 | settings = settings1 }
+                              }
+                            , Ports.settingsSave (Settings.encode settings1)
+                            )
+
+                        Nothing ->
+                            ( model1, Cmd.none )
+
+
+handleLobby : Msgs msg -> Lobby.Msg -> Root -> ( Root, Cmd msg )
+handleLobby msgs lobbyMsg model =
+    case Screen.lobby model.screen of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just lobby0 ->
+            let
+                ( lobby1, cmd, intent ) =
+                    Lobby.update lobbyMsg lobby0
+
+                env =
+                    model.env
+
+                model1 =
+                    { model
+                        | screen = Screen.mapLobby (\_ -> lobby1) model.screen
+                        , env =
+                            { env
+                                | seed = lobby1.seed
+                                , settings =
+                                    let
+                                        s =
+                                            env.settings
+                                    in
+                                    { s | oname = lobby1.oname, mode = "online" }
+                            }
+                    }
+
+                mapped =
+                    Cmd.map msgs.lobby cmd
+            in
+            case intent of
+                Lobby.Stay ->
+                    case lobbyMsg of
+                        Lobby.NameInput _ ->
+                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.env.settings) ] )
+
+                        Lobby.CreateTable ->
+                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.env.settings) ] )
+
+                        Lobby.JoinTable ->
+                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.env.settings) ] )
+
+                        _ ->
+                            ( model1, mapped )
+
+                Lobby.QuitToSetup ->
+                    ( { model1 | screen = Screen.setup { mode = Setup.Local, settings = model1.env.settings } }, mapped )
+
+                Lobby.StartOnlineMatch ->
+                    case Runtime.beginFromLobby (Sync.hostConfig model1) lobby1 model1.env.settings of
+                        Err status ->
+                            if String.isEmpty status then
+                                ( model1, mapped )
+
+                            else
+                                ( { model1 | screen = Screen.mapLobby (\l -> { l | onlineStatus = status }) model1.screen }
+                                , mapped
+                                )
+
+                        Ok ( host0, hcmd ) ->
+                            let
+                                ( m2, acmd ) =
+                                    Sync.applyHost model1 Nothing host0 hcmd msgs.host
+                            in
+                            ( m2, Cmd.batch [ mapped, acmd ] )
+
+
+handleOver : Msgs msg -> Over.Msg -> Root -> ( Root, Cmd msg )
+handleOver msgs overMsg model =
+    case Screen.over model.screen of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just over0 ->
+            let
+                ( over1, cmd, out ) =
+                    Over.update overMsg over0
+
+                model1 =
+                    { model | screen = Screen.mapOver (\_ -> over1) model.screen }
+
+                mapped =
+                    Cmd.map msgs.over cmd
+            in
+            case out of
+                Over.NoOut ->
+                    ( model1, mapped )
+
+                Over.QuitToSetup ->
+                    ( { model1
+                        | screen =
+                            Screen.quit { mode = Setup.Local, settings = model1.env.settings } model1.screen
+                                |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model1.env.settings })
+                      }
+                    , mapped
+                    )
+
+                Over.LeaveToLobby ->
+                    leaveOnline model1 msgs
+
+                Over.RequestRematch ->
+                    case over1 of
+                        Over.Local _ ->
+                            let
+                                ( local1, effects ) =
+                                    LocalTable.begin (Sync.localConfig model1) model1.env.seed
+                            in
+                            case Screen.rematchLocal local1 model1.screen of
+                                Just screen ->
+                                    Sync.applyLocal { model1 | screen = screen } Nothing local1 (Sync.localEffectsToCmd effects) msgs.local
+
+                                Nothing ->
+                                    ( model1, mapped )
+
+                        Over.Host { host } ->
+                            let
+                                ( host1, hcmd ) =
+                                    Runtime.rematchHost (Sync.hostConfig model1) model1.env.settings model1.env.seed host
+                            in
+                            case Screen.rematchHost host1 model1.screen of
+                                Just screen ->
+                                    Sync.applyHost { model1 | screen = screen } (Just host) host1 hcmd msgs.host
+
+                                Nothing ->
+                                    Sync.applyHost model1 (Just host) host1 hcmd msgs.host
+
+                        Over.Guest _ ->
+                            ( model1, mapped )
+
+
+handlePeer : Msgs msg -> Decode.Value -> Root -> ( Root, Cmd msg )
+handlePeer msgs value model =
+    if Screen.isLobby model.screen then
+        case Decode.decodeValue (Decode.field "t" Decode.string) value of
+            Ok "st" ->
+                if isOnlineGuest model then
+                    case Screen.lobby model.screen of
+                        Just lobby ->
+                            applyGuestOut msgs
+                                model
+                                (Runtime.handleGuestPeer (Sync.guestConfig model)
+                                    model.env.settings
+                                    model.env.seed
+                                    msgs.hostGoneCheck
+                                    value
+                                    (GuestTable.withSession (Runtime.sessionFromLobby lobby) GuestTable.emptyModel)
+                                )
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+                else
+                    handleLobby msgs (Lobby.PeerMsg value) model
+
+            _ ->
+                handleLobby msgs (Lobby.PeerMsg value) model
+
+    else if Screen.isHostPlay model.screen then
+        case Screen.host model.screen of
+            Just host0 ->
+                case Runtime.handleHostPeer (Sync.hostConfig model) model.env.settings value host0 of
+                    Runtime.HostStay host1 cmd ->
+                        Sync.applyHost model (Just host0) host1 cmd msgs.host
+
+            Nothing ->
+                ( model, Cmd.none )
+
+    else if Screen.isGuestPlay model.screen then
+        case Screen.guest model.screen of
+            Just guest0 ->
+                applyGuestOut msgs
+                    model
+                    (Runtime.handleGuestPeer (Sync.guestConfig model)
+                        model.env.settings
+                        model.env.seed
+                        msgs.hostGoneCheck
+                        value
+                        guest0
+                    )
+
+            Nothing ->
+                ( model, Cmd.none )
+
+    else
+        ( model, Cmd.none )
+
+
+leaveOnline : Root -> Msgs msg -> ( Root, Cmd msg )
+leaveOnline model msgs =
+    let
+        connection =
+            case Screen.host model.screen of
+                Just h ->
+                    h.connection
+
+                Nothing ->
+                    case Screen.guest model.screen of
+                        Just g ->
+                            g.connection
+
+                        Nothing ->
+                            case Screen.lobby model.screen of
+                                Just l ->
+                                    l.connection
+
+                                Nothing ->
+                                    Conn.idle
+
+        leaveCmd =
+            case Conn.role connection of
+                Just Host ->
+                    Cmd.map msgs.host (Runtime.leaveCmds connection)
+
+                Just Guest ->
+                    Ports.peerCmd Conn.encodeLeave
+
+                Nothing ->
+                    Cmd.none
+
+        lobby =
+            Runtime.restoreLobby model.env.settings model.env.seed
+
+        nextScreen =
+            if Screen.isLobby model.screen then
+                Screen.quit { mode = Setup.Local, settings = model.env.settings } model.screen
+                    |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
+
+            else
+                Screen.enterLobby lobby model.screen
+                    |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
+    in
+    ( { model | screen = nextScreen }, leaveCmd )
+
+
+applyGuestOut : Msgs msg -> Root -> Runtime.GuestOut msg -> ( Root, Cmd msg )
+applyGuestOut msgs model out =
+    case out of
+        Runtime.GuestStay guest1 gcmd extra ->
+            let
+                ( m2, cmd ) =
+                    Sync.applyGuest model (Screen.guest model.screen) guest1 gcmd msgs.guest
+            in
+            ( m2, Cmd.batch [ cmd, extra ] )
+
+        Runtime.GuestToLobby lobby ->
+            case Screen.enterLobby lobby model.screen of
+                Just screen ->
+                    ( { model | screen = screen }, Cmd.none )
+
+                Nothing ->
+                    ( { model
+                        | screen =
+                            Screen.setup Setup.init
+                                |> Screen.enterLobby lobby
+                                |> Maybe.withDefault (Screen.setup Setup.init)
+                      }
+                    , Cmd.none
+                    )
+
+
+isOnlineGuest : Root -> Bool
+isOnlineGuest model =
+    case Screen.lobby model.screen of
+        Just l ->
+            Conn.role l.connection == Just Guest
+
+        Nothing ->
+            case Screen.guest model.screen of
+                Just g ->
+                    Conn.role g.connection == Just Guest
+
+                Nothing ->
+                    False
+
+
+isSettingsMsg : Setup.Msg -> Bool
+isSettingsMsg msg =
+    case msg of
+        Setup.SetSpeed _ ->
+            True
+
+        Setup.SetTk _ ->
+            True
+
+        Setup.SetAuto _ ->
+            True
+
+        Setup.SetSound _ ->
+            True
+
+        Setup.SetMode _ ->
+            True
+
+        Setup.IncPlayers ->
+            True
+
+        Setup.DecPlayers ->
+            True
+
+        Setup.NameInput _ _ ->
+            True
+
+        Setup.ToggleCpu _ ->
+            True
+
+        Setup.IncMin ->
+            True
+
+        Setup.DecMin ->
+            True
+
+        _ ->
+            False

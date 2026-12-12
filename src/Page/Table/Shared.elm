@@ -1,6 +1,9 @@
 module Page.Table.Shared exposing
     ( afkCountdownBar
     , afkModalBar
+    , bumpModal
+    , bumpShout
+    , bumpToast
     , dialogAttrs
     , dialogTitle
     , fxOverlays
@@ -15,6 +18,8 @@ module Page.Table.Shared exposing
 -}
 
 import Anim.Engine.Transition as Transition
+import Anim.Property.Opacity as Opacity
+import Anim.Property.Scale as Scale
 import Domain.Match as Match
 import Html exposing (Attribute, Html, b, button, div, h2, span, text)
 import Html as Html
@@ -185,6 +190,55 @@ viewCard slapId c i =
 viewCardArr : Maybe Int -> Protocol.CardArr -> Int -> Html msg
 viewCardArr slapId c i =
     viewCard slapId { id = c.id, rank = c.r, suit = c.suit, special = c.sp } i
+
+
+
+-- Motion bumps (Env.motion)
+
+
+bumpToast : Transition.AnimState -> Transition.AnimState
+bumpToast st =
+    Transition.animate st <|
+        Transition.for "toast"
+            >> Transition.duration 320
+            >> Opacity.begin
+            >> Opacity.from 0
+            >> Opacity.to 1
+            >> Opacity.end
+            >> Scale.begin
+            >> Scale.from 0.6
+            >> Scale.to 1
+            >> Scale.end
+
+
+bumpShout : Transition.AnimState -> Transition.AnimState
+bumpShout st =
+    Transition.animate st <|
+        Transition.for "shout"
+            >> Transition.duration 420
+            >> Opacity.begin
+            >> Opacity.from 0
+            >> Opacity.to 1
+            >> Opacity.end
+            >> Scale.begin
+            >> Scale.from 0.3
+            >> Scale.to 1
+            >> Scale.end
+
+
+bumpModal : Transition.AnimState -> Transition.AnimState
+bumpModal st =
+    Transition.animate st <|
+        Transition.for "modal"
+            >> Transition.duration 280
+            >> Opacity.begin
+            >> Opacity.from 0
+            >> Opacity.to 1
+            >> Opacity.end
+            >> Scale.begin
+            >> Scale.from 0.92
+            >> Scale.to 1
+            >> Scale.end
 
 
 

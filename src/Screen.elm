@@ -2,11 +2,9 @@ module Screen exposing
     ( Event(..)
     , LobbyModel
     , OverModel
-    , PlayBag
     , Screen
     , TableModel
     , TablePlay(..)
-    , emptyPlayBag
     , enterGuest
     , enterHost
     , enterLobby
@@ -55,9 +53,9 @@ Setup ⇄ Lobby → Table → Over → Setup (quit paths from Table/Over).
 -}
 
 import Domain.Match as Match
-import Online.Connection as Conn exposing (Connection)
-import Online.Protocol as Protocol exposing (Snapshot)
+import Online.Protocol exposing (Snapshot)
 import Page.Lobby as Lobby
+import Page.Over as Over
 import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
@@ -75,34 +73,16 @@ type TablePlay
     | Guest GuestTable.Model
 
 
-{-| Thin wire shell mirrored from Lobby / Host / Guest session until Over (05).
--}
-type alias PlayBag =
-    { mode : Setup.Mode
-    , connection : Connection
-    , onlineCode : String
-    , onlineStatus : String
-    , hostRetries : Int
-    , remoteHostId : Maybe String
-    , hostGoneArmed : Bool
-    , hostGoneCheck : Int
-    }
-
-
 type alias LobbyModel =
     Lobby.Model
 
 
 type alias TableModel =
-    { play : TablePlay
-    , bag : PlayBag
-    }
+    TablePlay
 
 
 type alias OverModel =
-    { play : TablePlay
-    , bag : PlayBag
-    }
+    Over.Model
 
 
 type Screen
@@ -125,19 +105,6 @@ type Event
 
 
 -- CONSTRUCT
-
-
-emptyPlayBag : PlayBag
-emptyPlayBag =
-    { mode = Setup.Local
-    , connection = Conn.idle
-    , onlineCode = ""
-    , onlineStatus = ""
-    , hostRetries = 0
-    , remoteHostId = Nothing
-    , hostGoneArmed = False
-    , hostGoneCheck = 0
-    }
 
 
 setup : Setup.Model -> Screen
@@ -182,14 +149,10 @@ step event screen =
             Just (Lobby (State lobby_))
 
         ( Table s, Finish ) ->
-            let
-                t =
-                    untag s
-            in
-            Just (Over (State { play = t.play, bag = t.bag }))
+            Just (Over (State (overFromPlay (untag s))))
 
         ( Table _, FinishWith table_ ) ->
-            Just (Over (State { play = table_.play, bag = table_.bag }))
+            Just (Over (State (overFromPlay table_)))
 
         ( Table _, QuitTo setup_ ) ->
             Just (setup setup_)
@@ -204,24 +167,37 @@ step event screen =
             Nothing
 
 
+overFromPlay : TablePlay -> Over.Model
+overFromPlay play_ =
+    case play_ of
+        Local localModel ->
+            Over.fromLocal localModel
+
+        Host hostModel ->
+            Over.fromHost hostModel
+
+        Guest guestModel ->
+            Over.fromGuest guestModel
+
+
 enterLobby : LobbyModel -> Screen -> Maybe Screen
 enterLobby lobby_ =
     step (EnterLobby lobby_)
 
 
-enterLocal : LocalTable.Model -> PlayBag -> Screen -> Maybe Screen
-enterLocal localModel bag =
-    step (EnterTable { play = Local localModel, bag = bag })
+enterLocal : LocalTable.Model -> Screen -> Maybe Screen
+enterLocal localModel =
+    step (EnterTable (Local localModel))
 
 
-enterHost : HostTable.Model -> PlayBag -> Screen -> Maybe Screen
-enterHost hostModel bag =
-    step (EnterTable { play = Host hostModel, bag = bag })
+enterHost : HostTable.Model -> Screen -> Maybe Screen
+enterHost hostModel =
+    step (EnterTable (Host hostModel))
 
 
-enterGuest : GuestTable.Model -> PlayBag -> Screen -> Maybe Screen
-enterGuest guestModel bag =
-    step (EnterTable { play = Guest guestModel, bag = bag })
+enterGuest : GuestTable.Model -> Screen -> Maybe Screen
+enterGuest guestModel =
+    step (EnterTable (Guest guestModel))
 
 
 quit : Setup.Model -> Screen -> Maybe Screen
@@ -229,14 +205,14 @@ quit setup_ =
     step (QuitTo setup_)
 
 
-rematchLocal : LocalTable.Model -> PlayBag -> Screen -> Maybe Screen
-rematchLocal localModel bag =
-    step (Rematch { play = Local localModel, bag = bag })
+rematchLocal : LocalTable.Model -> Screen -> Maybe Screen
+rematchLocal localModel =
+    step (Rematch (Local localModel))
 
 
-rematchHost : HostTable.Model -> PlayBag -> Screen -> Maybe Screen
-rematchHost hostModel bag =
-    step (Rematch { play = Host hostModel, bag = bag })
+rematchHost : HostTable.Model -> Screen -> Maybe Screen
+rematchHost hostModel =
+    step (Rematch (Host hostModel))
 
 
 {-| Place Local model on Table/Over play; Table→Over when Match is finished.
@@ -254,7 +230,6 @@ syncHost hostModel screen =
 
 
 {-| Update Local/Host Match; move Table→Over when the Match is finished.
-Preserves chrome inside the nested page model.
 -}
 syncMatch : Match.Match -> Screen -> Maybe Screen
 syncMatch m screen =
@@ -271,8 +246,8 @@ syncMatch m screen =
 
 {-| Place or refresh Guest page; enter Table from Setup/Lobby; rematch Over→Table.
 -}
-syncGuest : GuestTable.Model -> PlayBag -> Screen -> Maybe Screen
-syncGuest guestModel bag screen =
+syncGuest : GuestTable.Model -> Screen -> Maybe Screen
+syncGuest guestModel screen =
     let
         over_ =
             case guestModel.guest.snap of
@@ -281,13 +256,10 @@ syncGuest guestModel bag screen =
 
                 Nothing ->
                     False
-
-        table_ =
-            { play = Guest guestModel, bag = bag }
     in
     case screen of
         Setup _ ->
-            enterGuest guestModel bag screen
+            enterGuest guestModel screen
                 |> Maybe.andThen
                     (\tableScreen ->
                         if over_ then
@@ -298,7 +270,7 @@ syncGuest guestModel bag screen =
                     )
 
         Lobby _ ->
-            enterGuest guestModel bag screen
+            enterGuest guestModel screen
                 |> Maybe.andThen
                     (\tableScreen ->
                         if over_ then
@@ -313,42 +285,26 @@ syncGuest guestModel bag screen =
 
         Over _ ->
             if over_ then
-                step (UpdateOver table_) screen
+                step (UpdateOver (Over.fromGuest guestModel)) screen
 
             else
-                step (Rematch table_) screen
+                step (Rematch (Guest guestModel)) screen
 
 
 syncPlay : TablePlay -> Bool -> Screen -> Maybe Screen
 syncPlay play_ overFlag screen =
     case ( screen, overFlag ) of
-        ( Table s, True ) ->
-            let
-                bag =
-                    (untag s).bag
-            in
-            step (FinishWith { play = play_, bag = bag }) screen
+        ( Table _, True ) ->
+            step (FinishWith play_) screen
 
-        ( Table s, False ) ->
-            let
-                bag =
-                    (untag s).bag
-            in
-            step (UpdateTable { play = play_, bag = bag }) screen
+        ( Table _, False ) ->
+            step (UpdateTable play_) screen
 
-        ( Over s, True ) ->
-            let
-                bag =
-                    (untag s).bag
-            in
-            step (UpdateOver { play = play_, bag = bag }) screen
+        ( Over _, True ) ->
+            step (UpdateOver (overFromPlay play_)) screen
 
-        ( Over s, False ) ->
-            let
-                bag =
-                    (untag s).bag
-            in
-            step (Rematch { play = play_, bag = bag }) screen
+        ( Over _, False ) ->
+            step (Rematch play_) screen
 
         _ ->
             Nothing
@@ -442,10 +398,18 @@ play : Screen -> Maybe TablePlay
 play screen =
     case screen of
         Table s ->
-            Just (untag s).play
+            Just (untag s)
 
         Over s ->
-            Just (untag s).play
+            case untag s of
+                Over.Local rec ->
+                    Just (Local rec.local)
+
+                Over.Host rec ->
+                    Just (Host rec.host)
+
+                Over.Guest rec ->
+                    Just (Guest rec.guest)
 
         _ ->
             Nothing
@@ -595,37 +559,29 @@ putPlay : TablePlay -> Screen -> Screen
 putPlay play_ screen =
     case screen of
         Table s ->
-            let
-                t =
-                    untag s
-            in
-            case ( t.play, play_ ) of
+            case ( untag s, play_ ) of
                 ( Local _, Local _ ) ->
-                    Table (State { t | play = play_ })
+                    Table (State play_)
 
                 ( Host _, Host _ ) ->
-                    Table (State { t | play = play_ })
+                    Table (State play_)
 
                 ( Guest _, Guest _ ) ->
-                    Table (State { t | play = play_ })
+                    Table (State play_)
 
                 _ ->
                     screen
 
         Over s ->
-            let
-                t =
-                    untag s
-            in
-            case ( t.play, play_ ) of
-                ( Local _, Local _ ) ->
-                    Over (State { t | play = play_ })
+            case ( untag s, play_ ) of
+                ( Over.Local _, Local localModel ) ->
+                    Over (State (Over.fromLocal localModel))
 
-                ( Host _, Host _ ) ->
-                    Over (State { t | play = play_ })
+                ( Over.Host _, Host hostModel ) ->
+                    Over (State (Over.fromHost hostModel))
 
-                ( Guest _, Guest _ ) ->
-                    Over (State { t | play = play_ })
+                ( Over.Guest _, Guest guestModel ) ->
+                    Over (State (Over.fromGuest guestModel))
 
                 _ ->
                     screen

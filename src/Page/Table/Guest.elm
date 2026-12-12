@@ -35,7 +35,7 @@ import Local.Fx as Fx
 import Local.Session as Session
 import Local.Settings exposing (Settings, Speed(..))
 import Local.Ui as Ui
-import Online.Connection as Conn exposing (Connection)
+import Online.Connection as Conn exposing (Connection, Role(..))
 import Online.Guest as Guest
 import Online.Protocol as Protocol
 import Page.Table.Shared as Shared
@@ -107,6 +107,9 @@ type Msg
     | PickTarget Int
     | PlayDrawnCard Int
     | FocusNoOp
+    | PublishPresence Float
+    | GuestHiAfterPresence
+    | HostGoneCheck Int
 
 
 type Effect
@@ -304,14 +307,47 @@ step msg cfg model =
         FocusNoOp ->
             ( model, [] )
 
+        PublishPresence _ ->
+            ( model, [] )
+
+        GuestHiAfterPresence ->
+            ( model, [] )
+
+        HostGoneCheck _ ->
+            ( model, [] )
+
 
 update : Msg -> Config -> Model -> ( Model, Cmd Msg )
 update msg cfg model =
-    let
-        ( model1, effects ) =
-            step msg cfg model
-    in
-    ( model1, effectsToCmd effects )
+    case msg of
+        PublishPresence t ->
+            ( model
+            , Cmd.batch
+                [ Ports.peerCmd
+                    (Conn.encodePresence (Conn.trimDisplayName cfg.settings.oname) Conn.Guest t)
+                , Task.succeed () |> Task.perform (\_ -> GuestHiAfterPresence)
+                ]
+            )
+
+        GuestHiAfterPresence ->
+            ( model, Ports.peerCmd (Guest.encodeEmitAct Protocol.Hi) )
+
+        HostGoneCheck token ->
+            if token /= model.hostGoneCheck || not model.hostGoneArmed then
+                ( model, Cmd.none )
+
+            else if Conn.hostPresent (Conn.peers model.connection) then
+                ( { model | hostGoneArmed = False }, Cmd.none )
+
+            else
+                ( model, Cmd.none )
+
+        _ ->
+            let
+                ( model1, effects ) =
+                    step msg cfg model
+            in
+            ( model1, effectsToCmd effects )
 
 
 effectsToCmd : List Effect -> Cmd Msg

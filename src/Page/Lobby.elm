@@ -4,7 +4,6 @@ module Page.Lobby exposing
     , Msg(..)
     , init
     , subscriptions
-    , toPlayBag
     , update
     , view
     )
@@ -59,23 +58,6 @@ init cfg =
     , hostGoneArmed = False
     , hostGoneCheck = 0
     }
-
-
-{-| Pack session into a transitional Table PlayBag shell (caller fills play chrome).
--}
-toPlayBag : Model -> { connection : Connection, onlineCode : String, onlineStatus : String, hostRetries : Int, host : Host.HostState, guest : Guest.GuestState, remoteHostId : Maybe String, hostGoneArmed : Bool, hostGoneCheck : Int }
-toPlayBag m =
-    { connection = m.connection
-    , onlineCode = m.onlineCode
-    , onlineStatus = m.onlineStatus
-    , hostRetries = m.hostRetries
-    , host = m.host
-    , guest = m.guest
-    , remoteHostId = m.remoteHostId
-    , hostGoneArmed = m.hostGoneArmed
-    , hostGoneCheck = m.hostGoneCheck
-    }
-
 
 
 -- MSG / INTENT

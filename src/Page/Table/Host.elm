@@ -37,7 +37,7 @@ import Local.Fx as Fx
 import Local.Settings as Settings exposing (Settings, Speed(..))
 import Local.Session as Session
 import Local.Ui as Ui
-import Online.Connection as Conn exposing (Connection)
+import Online.Connection as Conn exposing (Connection, Role(..))
 import Online.Host as Host
 import Online.Protocol as Protocol
 import Page.Table.Shared as Shared
@@ -135,6 +135,8 @@ type Msg
     | PlayDrawnCard Int
     | FocusNoOp
     | MarkSent Float
+    | PublishPresence Float
+    | PeerLeaveAfterClosed
 
 
 type Effect
@@ -403,14 +405,31 @@ step msg cfg model =
         MarkSent t ->
             ( { model | lastSent = t }, [] )
 
+        PublishPresence _ ->
+            ( model, [] )
+
+        PeerLeaveAfterClosed ->
+            ( model, [] )
+
 
 update : Msg -> Config -> Model -> ( Model, Cmd Msg )
 update msg cfg model =
-    let
-        ( model1, effects ) =
-            step msg cfg model
-    in
-    effectsToCmd cfg model1 effects
+    case msg of
+        PublishPresence t ->
+            ( model
+            , Ports.peerCmd
+                (Conn.encodePresence (Conn.trimDisplayName cfg.settings.oname) Conn.Host t)
+            )
+
+        PeerLeaveAfterClosed ->
+            ( model, Ports.peerCmd Conn.encodeLeave )
+
+        _ ->
+            let
+                ( model1, effects ) =
+                    step msg cfg model
+            in
+            effectsToCmd cfg model1 effects
 
 
 effectsToCmd : Config -> Model -> List Effect -> ( Model, Cmd Msg )

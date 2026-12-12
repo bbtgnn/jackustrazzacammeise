@@ -41,6 +41,7 @@ beginTests =
                     , \_ -> Expect.equal Fx.emptyOverlay model.fxOverlay
                     , \_ -> Expect.equal (toFloat (Match.timerSet model.match)) model.tLeft
                     , \_ -> Expect.equal 1 model.scheduleId
+                    , \_ -> Expect.equal (Just 900) model.scheduleLeft
                     , \_ ->
                         Expect.equal
                             [ Table.Schedule 1 900 ]
@@ -263,6 +264,36 @@ clockTests =
                     , \_ ->
                         Expect.equal True
                             (List.any (String.contains "10 secondi finiti") model1.log)
+                    ]
+                    ()
+        , test "Clock drains scheduleLeft and runs schedule" <|
+            \_ ->
+                let
+                    model0 =
+                        let
+                            m =
+                                playing cpuOnTurn 3
+                        in
+                        { m | scheduleLeft = Just 50 }
+
+                    ( model1, effects ) =
+                        Table.step (Table.Clock 100) baseConfig model0
+
+                    hasSchedule =
+                        List.any
+                            (\e ->
+                                case e of
+                                    Table.Schedule _ _ ->
+                                        True
+
+                                    _ ->
+                                        False
+                            )
+                            effects
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing model1.scheduleLeft
+                    , \_ -> Expect.equal True hasSchedule
                     ]
                     ()
         ]
