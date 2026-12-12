@@ -88,4 +88,4 @@
 - **Do:** ONE commit on `coord/elm-rebuild` for this item only; no push; no amend of others; no git config edits; no merge to main. Include PLAN landed notes + ledger row update in the same commit if dirty with the item.
 - **Why:** Persist the Local Table seam as a reviewable unit.
 - **UAT:** `git log -1` shows the item commit; working tree clean for committed paths.
-- **Landed:** `99ffc6197d1ac9436c02121ebde9621be0191afa` — Extract local Table play into deep `Local.Table` behind begin/update+Effects. Files: `src/Local/Table.elm`, `tests/LocalTable.elm`, `src/Main.elm`, tracker. Not pushed.
+- **Landed:** `da7a3f1c282ba235353ecd0141318ec3c2c81828` — Extract local Table play into deep `Local.Table` behind begin/update+Effects. Files: `src/Local/Table.elm`, `tests/LocalTable.elm`, `src/Main.elm`, tracker. Not pushed.

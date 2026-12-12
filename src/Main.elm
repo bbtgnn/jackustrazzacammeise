@@ -20,7 +20,9 @@ import Local.Table as Table
 import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
 import Online.Guest as Guest
+import Online.GuestTable as GuestTable
 import Online.Host as Host
+import Online.HostTable as HostTable
 import Online.Protocol as Protocol
 import Ports
 import Process
@@ -260,32 +262,35 @@ update msg model =
                     Nothing ->
                         ( next, Cmd.batch [ save, guestAct ] )
 
-            else if App.isTable model.app && auto then
-                case App.match model.app of
-                    Just m ->
-                        let
-                            promptI =
-                                Maybe.withDefault -1 (Session.promptSeat m)
-                        in
-                        if Match.prompt m /= Nothing && not (seatIsCpu m promptI) && seatIsAuto next promptI then
-                            let
-                                ( m2, cmd ) =
-                                    afterMatch next (Match.autoResolve m) True
-                            in
-                            ( m2, Cmd.batch [ save, guestAct, cmd ] )
+            else if App.isHostPlay next.app then
+                -- Mirror peer DoAuto: binding/`au` changes Broadcast even when AutoKick is a no-op.
+                if auto then
+                    case App.match next.app of
+                        Just m ->
+                            case HostTable.update HostTable.AutoKick (hostConfig next) m (hostState next) of
+                                ( _, _, [] ) ->
+                                    let
+                                        ( m2, bcmd ) =
+                                            broadcastHost next
+                                    in
+                                    ( m2, Cmd.batch [ save, guestAct, bcmd ] )
 
-                        else if Match.isWaiting m && seatIsAuto next (Match.nextSeat m) then
-                            let
-                                ( m2, cmd ) =
-                                    afterMatch next (Match.apply Step { m | waiting = False }) True
-                            in
-                            ( m2, Cmd.batch [ save, guestAct, cmd ] )
+                                triple ->
+                                    let
+                                        ( m2, cmd ) =
+                                            applyHost next triple
+                                    in
+                                    ( m2, Cmd.batch [ save, guestAct, cmd ] )
 
-                        else
+                        Nothing ->
                             ( next, Cmd.batch [ save, guestAct ] )
 
-                    Nothing ->
-                        ( next, Cmd.batch [ save, guestAct ] )
+                else
+                    let
+                        ( m2, bcmd ) =
+                            broadcastHost next
+                    in
+                    ( m2, Cmd.batch [ save, guestAct, bcmd ] )
 
             else
                 ( next, Cmd.batch [ save, guestAct ] )
@@ -308,7 +313,8 @@ update msg model =
 
         HumanTap ->
             if isOnlineGuest model then
-                guestHumanTap model
+                applyGuest model
+                    (GuestTable.update GuestTable.HumanTap (guestConfig model) model.guest (guestState model))
 
             else if App.isLocalPlay model.app then
                 case App.match model.app of
@@ -319,17 +325,17 @@ update msg model =
                     Nothing ->
                         ( model, Cmd.none )
 
-            else
+            else if App.isHostPlay model.app then
                 case App.match model.app of
                     Just m ->
-                        if model.paused || model.menuOpen || Match.isOver m || not (Match.isWaiting m) then
-                            ( model, Cmd.none )
-
-                        else
-                            afterMatch model (Match.apply Step { m | waiting = False }) True
+                        applyHost model
+                            (HostTable.update HostTable.HumanTap (hostConfig model) m (hostState model))
 
                     Nothing ->
                         ( model, Cmd.none )
+
+            else
+                ( model, Cmd.none )
 
         Scheduled sid ->
             if sid /= model.scheduleId then
@@ -344,12 +350,22 @@ update msg model =
                     Nothing ->
                         ( model, Cmd.none )
 
+            else if App.isHostPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyHost model
+                            (HostTable.update (HostTable.Scheduled sid) (hostConfig model) m (hostState model))
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
             else
-                runSchedule model
+                ( model, Cmd.none )
 
         Clock dt ->
             if isOnlineGuest model then
-                ( { model | guest = Guest.tickDisplayTl (dt / 1000) model.guest }, Cmd.none )
+                applyGuest model
+                    (GuestTable.update (GuestTable.Clock dt) (guestConfig model) model.guest (guestState model))
 
             else if App.isLocalPlay model.app then
                 case App.match model.app of
@@ -360,8 +376,17 @@ update msg model =
                     Nothing ->
                         ( model, Cmd.none )
 
+            else if App.isHostPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyHost model
+                            (HostTable.update (HostTable.Clock dt) (hostConfig model) m (hostState model))
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
             else
-                tickClock dt model
+                ( model, Cmd.none )
 
         PauseMenu ->
             if isOnlineGuest model then
@@ -381,30 +406,37 @@ update msg model =
                 , focusId (Ui.dialogSpec "pause-title").focusId
                 )
 
+            else if App.isHostPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        let
+                            pauseSeat =
+                                Conn.peers model.connection
+                                    |> List.filter .sameTab
+                                    |> List.head
+                                    |> Maybe.andThen
+                                        (\p ->
+                                            Host.seatForPeer p.peer model.host.bindings m
+                                        )
+                                    |> Maybe.withDefault 0
+
+                            ( m2, cmd ) =
+                                applyHost model
+                                    (HostTable.update (HostTable.Pause { pauseSeat = pauseSeat })
+                                        (hostConfig model)
+                                        m
+                                        (hostState model)
+                                    )
+                        in
+                        ( { m2 | menuOpen = True, motion = animateModal m2.motion }
+                        , Cmd.batch [ focusId (Ui.dialogSpec "pause-title").focusId, cmd ]
+                        )
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
             else
                 let
-                    h =
-                        model.host
-
-                    pauseSeat =
-                        if isOnlineHost model then
-                            Conn.peers model.connection
-                                |> List.filter .sameTab
-                                |> List.head
-                                |> Maybe.andThen
-                                    (\p ->
-                                        case App.match model.app of
-                                            Just m ->
-                                                Host.seatForPeer p.peer h.bindings m
-
-                                            Nothing ->
-                                                Nothing
-                                    )
-                                |> Maybe.withDefault 0
-
-                        else
-                            0
-
                     next =
                         { model
                             | paused = True
@@ -412,18 +444,9 @@ update msg model =
                             , afkLeft = Just (toFloat Match.afkMs)
                             , log = pushLog "Pausa (max 10 secondi)." model.log
                             , motion = animateModal model.motion
-                            , host = { h | pauseSeat = pauseSeat }
                         }
                 in
-                if isOnlineHost next then
-                    let
-                        ( m2, bcmd ) =
-                            broadcastHost next
-                    in
-                    ( m2, Cmd.batch [ focusId (Ui.dialogSpec "pause-title").focusId, bcmd ] )
-
-                else
-                    ( next, focusId (Ui.dialogSpec "pause-title").focusId )
+                ( next, focusId (Ui.dialogSpec "pause-title").focusId )
 
         Resume ->
             if isOnlineGuest model then
@@ -439,9 +462,22 @@ update msg model =
                     Nothing ->
                         ( { model | menuOpen = False }, Cmd.none )
 
+            else if App.isHostPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyHost { model | menuOpen = False }
+                            (HostTable.update (HostTable.Resume False)
+                                (hostConfig { model | menuOpen = False })
+                                m
+                                (hostState model)
+                            )
+                            |> withFocus Ui.pauseFocusRestore
+
+                    Nothing ->
+                        ( { model | menuOpen = False }, Cmd.none )
+
             else
-                resumePlay False model
-                    |> withFocus Ui.pauseFocusRestore
+                ( { model | menuOpen = False }, Cmd.none )
 
         QuitToSetup ->
             if model.mode == Online then
@@ -471,7 +507,7 @@ update msg model =
                 localAnswer (PickFromTarget idx) model
 
             else
-                applyAnswer (PickFromTarget idx) model
+                hostAnswer (PickFromTarget idx) model
 
         PlayDrawnCard idx ->
             if isOnlineGuest model then
@@ -481,7 +517,7 @@ update msg model =
                 localAnswer (PlayDrawn idx) model
 
             else
-                applyAnswer (PlayDrawn idx) model
+                hostAnswer (PlayDrawn idx) model
 
         SwapToggle j ->
             if isOnlineGuest model then
@@ -509,7 +545,7 @@ update msg model =
                             localAnswer (SwapSeats a j) { model | swapSel = Nothing }
 
                         else
-                            applyAnswer (SwapSeats a j) { model | swapSel = Nothing }
+                            hostAnswer (SwapSeats a j) { model | swapSel = Nothing }
 
         SwapFinish ->
             if isOnlineGuest model then
@@ -519,7 +555,7 @@ update msg model =
                 localAnswer Done { model | swapSel = Nothing }
 
             else
-                applyAnswer Done { model | swapSel = Nothing }
+                hostAnswer Done { model | swapSel = Nothing }
 
         FocusNoOp ->
             ( model, Cmd.none )
@@ -624,6 +660,19 @@ update msg model =
 
                         else
                             ( { model | fxOverlay = Fx.emptyOverlay }, Cmd.none )
+
+            else if App.isHostPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyHost model
+                            (HostTable.update (HostTable.ClearFx gen) (hostConfig model) m (hostState model))
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
+            else if isOnlineGuest model then
+                applyGuest model
+                    (GuestTable.update (GuestTable.ClearFx gen) (guestConfig model) model.guest (guestState model))
 
             else if gen /= model.fxGen then
                 ( model, Cmd.none )
@@ -794,384 +843,296 @@ mapLocalEffects effects =
         |> Cmd.batch
 
 
-runSchedule : Model -> ( Model, Cmd Msg )
-runSchedule model =
+hostConfig : Model -> HostTable.Config
+hostConfig model =
+    { settings = model.settings
+    , menuOpen = model.menuOpen
+    , bindings = model.host.bindings
+    , autoForSeat = \i -> seatIsAuto model i
+    }
+
+
+hostState : Model -> HostTable.State
+hostState model =
+    { paused = model.paused
+    , tLeft = model.tLeft
+    , scheduleId = model.scheduleId
+    , afkLeft = model.afkLeft
+    , winnerName = model.winnerName
+    , fxOverlay = model.fxOverlay
+    , fxGen = model.fxGen
+    , slapId = model.slapId
+    , log = model.log
+    , swapSel = model.swapSel
+    , seed = model.seed
+    , waitSeq = model.host.waitSeq
+    , fxq = model.host.fxq
+    , pauseSeat = model.host.pauseSeat
+    , episode = model.host.episode
+    , seq = model.host.seq
+    }
+
+
+hostAnswer : Answer -> Model -> ( Model, Cmd Msg )
+hostAnswer ans model =
     case App.match model.app of
+        Just m ->
+            applyHost model
+                (HostTable.update (HostTable.Answer ans) (hostConfig model) m (hostState model))
+
         Nothing ->
             ( model, Cmd.none )
 
-        Just m ->
-            if not (Session.canSchedule model.paused (Match.isOver m)) || model.menuOpen then
-                ( model, Cmd.none )
 
-            else if Match.prompt m /= Nothing then
-                let
-                    seat =
-                        Maybe.withDefault -1 (Session.promptSeat m)
-                in
-                if seatIsCpu m seat || seatIsAuto model seat then
-                    afterMatch model (Match.autoStep m) True
-
-                else
-                    ( { model | afkLeft = Just (toFloat Match.afkMs) }
-                    , focusId (promptDialog (Match.prompt m)).focusId
-                    )
-
-            else if Session.needsHumanTap (seatIsAuto model (Match.nextSeat m)) m then
-                let
-                    m1 =
-                        Match.beginWait m
-
-                    h =
-                        model.host
-
-                    next =
-                        { model
-                            | app = App.putMatch m1 model.app
-                            , afkLeft = Just (toFloat Match.afkMs)
-                            , host = { h | waitSeq = h.seq + 1 }
-                        }
-                in
-                broadcastHost next
-
-            else
-                afterMatch model (Match.apply Step m) True
+applyHostEnter : Model -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Model, Cmd Msg )
+applyHostEnter model result =
+    applyHostWith
+        (\app m -> App.enterHost m app |> Maybe.withDefault app)
+        model
+        result
 
 
-afterMatch : Model -> Match.Match -> Bool -> ( Model, Cmd Msg )
-afterMatch model m reschedule =
+applyHostRematch : Model -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Model, Cmd Msg )
+applyHostRematch model result =
+    applyHostWith
+        (\app m -> App.rematchHost m app |> Maybe.withDefault app)
+        model
+        result
+
+
+applyHost : Model -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Model, Cmd Msg )
+applyHost model result =
+    applyHostWith
+        (\app m -> App.syncMatch m app |> Maybe.withDefault (App.putMatch m app))
+        model
+        result
+
+
+applyHostWith :
+    (App.App -> Match.Match -> App.App)
+    -> Model
+    -> ( Match.Match, HostTable.State, List HostTable.Effect )
+    -> ( Model, Cmd Msg )
+applyHostWith putApp model ( m, st, effects ) =
     let
+        prevPrompt =
+            App.match model.app
+                |> Maybe.andThen Match.prompt
+
+        promptAppeared =
+            prevPrompt == Nothing && Match.prompt m /= Nothing
+
         over =
             Match.isOver m
 
-        winnerName =
-            Match.winner m
-                |> Maybe.map (Session.seatName m)
-
-        sid =
-            model.scheduleId + 1
-
-        events =
-            case App.match model.app of
-                Just prev ->
-                    Fx.diff prev m
-
-                Nothing ->
-                    []
-
-        gated =
-            Fx.gateSound model.settings.sound events
-
-        hold =
-            Fx.scheduleHold model.settings.tk events
-
-        delay =
-            Session.delayMs model.settings.speed (Match.phase m) + hold
-
         overlay =
-            Fx.overlayFrom events
+            st.fxOverlay
 
-        gen =
-            if hasOverlayVisual overlay then
-                model.fxGen + 1
+        motion =
+            model.motion
+                |> (\ms ->
+                        if overlay.toast /= Nothing && overlay.toast /= model.fxOverlay.toast then
+                            animateToast ms
 
-            else
-                model.fxGen
+                        else
+                            ms
+                   )
+                |> (\ms ->
+                        if overlay.shout /= Nothing && overlay.shout /= model.fxOverlay.shout then
+                            animateShout ms
 
-        clearMs =
-            overlayClearMs model.settings.tk overlay
+                        else
+                            ms
+                   )
+                |> (\ms ->
+                        if promptAppeared || (over && not (App.isOver model.app)) then
+                            animateModal ms
 
-        hadPrompt =
-            case App.match model.app of
-                Just prev ->
-                    Match.prompt prev /= Nothing
+                        else
+                            ms
+                   )
+
+        h =
+            model.host
+
+        next =
+            { model
+                | app = putApp model.app m
+                , paused = st.paused
+                , tLeft = st.tLeft
+                , scheduleId = st.scheduleId
+                , afkLeft = st.afkLeft
+                , winnerName = st.winnerName
+                , fxOverlay = st.fxOverlay
+                , fxGen = st.fxGen
+                , slapId = st.slapId
+                , log = st.log
+                , swapSel = st.swapSel
+                , seed = st.seed
+                , motion = motion
+                , host =
+                    { h
+                        | waitSeq = st.waitSeq
+                        , fxq = st.fxq
+                        , pauseSeat = st.pauseSeat
+                        , episode = st.episode
+                        , seq = st.seq
+                    }
+            }
+    in
+    mapHostEffects next effects
+
+
+mapHostEffects : Model -> List HostTable.Effect -> ( Model, Cmd Msg )
+mapHostEffects model effects =
+    let
+        foldEffect e ( mAcc, cmds ) =
+            case e of
+                HostTable.Schedule sid ms ->
+                    ( mAcc, schedule sid ms :: cmds )
+
+                HostTable.Media vals ->
+                    ( mAcc, Cmd.batch (List.map Ports.mediaCmd vals) :: cmds )
+
+                HostTable.Focus id ->
+                    ( mAcc, focusId id :: cmds )
+
+                HostTable.SleepClearFx gen ms ->
+                    ( mAcc
+                    , (Process.sleep (toFloat ms) |> Task.perform (\_ -> FxClear gen)) :: cmds
+                    )
+
+                HostTable.Broadcast ->
+                    let
+                        ( m2, bcmd ) =
+                            broadcastHost mAcc
+                    in
+                    ( m2, bcmd :: cmds )
+
+        ( finalModel, cmdList ) =
+            List.foldl foldEffect ( model, [] ) effects
+    in
+    ( finalModel, Cmd.batch (List.reverse cmdList) )
+
+
+guestConfig : Model -> GuestTable.Config
+guestConfig model =
+    { settings = model.settings
+    , menuOpen = model.menuOpen
+    , me = Conn.me model.connection
+    }
+
+
+guestState : Model -> GuestTable.State
+guestState model =
+    { fxOverlay = model.fxOverlay
+    , fxGen = model.fxGen
+    , slapId = model.slapId
+    , winnerName = model.winnerName
+    , paused = model.paused
+    , swapSel = model.swapSel
+    , log = model.log
+    , tLeft = model.tLeft
+    }
+
+
+applyGuest : Model -> ( Guest.GuestState, GuestTable.State, List GuestTable.Effect ) -> ( Model, Cmd Msg )
+applyGuest model ( g, st, effects ) =
+    let
+        prevSnap =
+            model.guest.snap
+
+        promptAppeared =
+            case ( prevSnap, g.snap ) of
+                ( Just old, Just new ) ->
+                    old.pr == Nothing && new.pr /= Nothing
+
+                ( Nothing, Just new ) ->
+                    new.pr /= Nothing
+
+                _ ->
+                    False
+
+        over =
+            case g.snap of
+                Just snap ->
+                    snap.ov || snap.go /= Nothing
 
                 Nothing ->
                     False
 
-        promptGone =
-            hadPrompt && Match.prompt m == Nothing
-
-        promptAppeared =
-            case App.match model.app of
-                Just prev ->
-                    Match.prompt prev == Nothing && Match.prompt m /= Nothing
-
-                Nothing ->
-                    Match.prompt m /= Nothing
+        overlay =
+            st.fxOverlay
 
         motion =
             model.motion
-                |> (\st ->
-                        if overlay.toast /= Nothing then
-                            animateToast st
+                |> (\ms ->
+                        if overlay.toast /= Nothing && overlay.toast /= model.fxOverlay.toast then
+                            animateToast ms
 
                         else
-                            st
+                            ms
                    )
-                |> (\st ->
-                        if overlay.shout /= Nothing then
-                            animateShout st
+                |> (\ms ->
+                        if overlay.shout /= Nothing && overlay.shout /= model.fxOverlay.shout then
+                            animateShout ms
 
                         else
-                            st
+                            ms
                    )
-                |> (\st ->
+                |> (\ms ->
                         if promptAppeared || over then
-                            animateModal st
+                            animateModal ms
 
                         else
-                            st
+                            ms
                    )
 
-        schedCmd =
-            if over || not reschedule || model.paused then
-                Cmd.none
-
-            else
-                schedule sid delay
-
-        focusCmd =
-            if promptGone && not over then
-                focusId Ui.promptFocusRestore
-
-            else
-                Cmd.none
-
-        mediaCmd =
-            gated
-                |> Fx.mediaCmds
-                |> List.map Ports.mediaCmd
-                |> Cmd.batch
-
-        clearCmd =
-            if hasOverlayVisual overlay then
-                Process.sleep (toFloat clearMs)
-                    |> Task.perform (\_ -> FxClear gen)
-
-            else
-                Cmd.none
-
-        nextOverlay =
-            mergeFxOverlay overlay model.fxOverlay
-
-        h0 =
-            model.host
-
-        nextModel =
+        next =
             { model
-                | app = App.syncMatch m model.app |> Maybe.withDefault (App.putMatch m model.app)
-                , winnerName = winnerName
-                , scheduleId = sid
-                , afkLeft = Nothing
-                , swapSel =
-                    if Match.prompt m == Nothing then
-                        Nothing
-
-                    else
-                        model.swapSel
-                , fxOverlay = nextOverlay
-                , fxGen = gen
-                , slapId = Fx.slapCardId (App.match model.app) m
+                | guest = g
+                , paused = st.paused
+                , tLeft = st.tLeft
+                , winnerName = st.winnerName
+                , fxOverlay = st.fxOverlay
+                , fxGen = st.fxGen
+                , slapId = st.slapId
+                , log = st.log
+                , swapSel = st.swapSel
                 , motion = motion
-                , host =
-                    if isOnlineHost model then
-                        { h0 | fxq = h0.fxq ++ Host.fxFromLocal gated }
+                , menuOpen =
+                    if st.paused then
+                        False
 
                     else
-                        h0
+                        model.menuOpen
             }
-
-        ( broadcastModel, broadcastCmd ) =
-            if isOnlineHost nextModel then
-                broadcastHost nextModel
-
-            else
-                ( nextModel, Cmd.none )
     in
-    ( broadcastModel
-    , Cmd.batch [ schedCmd, focusCmd, mediaCmd, clearCmd, broadcastCmd ]
-    )
+    ( next, mapGuestEffects effects )
 
 
-applyAnswer : Answer -> Model -> ( Model, Cmd Msg )
-applyAnswer ans model =
-    case App.match model.app of
-        Just m ->
-            if model.paused || Match.isOver m then
-                ( model, Cmd.none )
+mapGuestEffects : List GuestTable.Effect -> Cmd Msg
+mapGuestEffects effects =
+    effects
+        |> List.map
+            (\e ->
+                case e of
+                    GuestTable.Media vals ->
+                        vals
+                            |> List.map Ports.mediaCmd
+                            |> Cmd.batch
 
-            else
-                afterMatch model (Match.apply (Answer ans) m) True
+                    GuestTable.SleepClearFx gen ms ->
+                        Process.sleep (toFloat ms)
+                            |> Task.perform (\_ -> FxClear gen)
 
-        Nothing ->
-            ( model, Cmd.none )
+                    GuestTable.EmitAct act ->
+                        guestEmit act
 
-
-resumePlay : Bool -> Model -> ( Model, Cmd Msg )
-resumePlay auto model =
-    case App.match model.app of
-        Nothing ->
-            ( model, Cmd.none )
-
-        Just m ->
-            if not model.paused then
-                ( { model | menuOpen = False }, Cmd.none )
-
-            else
-                let
-                    h =
-                        model.host
-
-                    base =
-                        { model
-                            | paused = False
-                            , menuOpen = False
-                            , afkLeft = Nothing
-                            , host = { h | pauseSeat = -1 }
-                        }
-
-                    sid =
-                        model.scheduleId + 1
-                in
-                if auto then
-                    if Match.isWaiting m then
-                        afterMatch
-                            { base | log = pushLog "Pausa finita: si riparte." model.log, scheduleId = sid }
-                            (Match.apply Step { m | waiting = False })
-                            True
-
-                    else if Match.prompt m /= Nothing then
-                        afterMatch
-                            { base | log = pushLog "Pausa finita: si riparte." model.log, scheduleId = sid }
-                            (Match.autoStep m)
-                            True
-
-                    else
-                        let
-                            next =
-                                { base | scheduleId = sid, log = pushLog "Pausa finita: si riparte." model.log }
-                        in
-                        if isOnlineHost next then
-                            let
-                                ( m2, bcmd ) =
-                                    broadcastHost next
-                            in
-                            ( m2, Cmd.batch [ schedule sid 300, bcmd ] )
-
-                        else
-                            ( next, schedule sid 300 )
-
-                else
-                    let
-                        next =
-                            { base | scheduleId = sid }
-                    in
-                    if isOnlineHost next then
-                        let
-                            ( m2, bcmd ) =
-                                broadcastHost next
-                        in
-                        ( m2, Cmd.batch [ schedule sid 300, bcmd ] )
-
-                    else
-                        ( next, schedule sid 300 )
-
-
-tickClock : Float -> Model -> ( Model, Cmd Msg )
-tickClock dtMs model =
-    case App.match model.app of
-        Nothing ->
-            ( model, Cmd.none )
-
-        Just m ->
-            if Match.isOver m then
-                ( model, Cmd.none )
-
-            else if model.paused then
-                case model.afkLeft of
-                    Just left ->
-                        let
-                            left1 =
-                                left - dtMs
-                        in
-                        if left1 <= 0 then
-                            resumePlay True model
-
-                        else
-                            ( { model | afkLeft = Just left1 }, Cmd.none )
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            else
-                let
-                    -- AFK on wait / human prompt
-                    afkCmd =
-                        case model.afkLeft of
-                            Just left ->
-                                let
-                                    left1 =
-                                        left - dtMs
-                                in
-                                if left1 <= 0 then
-                                    if Match.isWaiting m then
-                                        Just
-                                            (afterMatch
-                                                { model
-                                                    | log =
-                                                        pushLog
-                                                            (Session.afkWaitLog (Session.seatName m (Match.nextSeat m)))
-                                                            model.log
-                                                }
-                                                (Match.apply ExpireAfk m)
-                                                True
-                                            )
-
-                                    else if Match.prompt m /= Nothing then
-                                        let
-                                            nm =
-                                                Session.promptSeat m
-                                                    |> Maybe.map (Session.seatName m)
-                                                    |> Maybe.withDefault "Qualcuno"
-                                        in
-                                        Just
-                                            (afterMatch
-                                                { model | log = pushLog (Session.afkPromptLog nm) model.log }
-                                                (Match.apply ExpireAfk m)
-                                                True
-                                            )
-
-                                    else
-                                        Just ( { model | afkLeft = Nothing }, Cmd.none )
-
-                                else
-                                    Just ( { model | afkLeft = Just left1 }, Cmd.none )
-
-                            Nothing ->
-                                Nothing
-                in
-                case afkCmd of
-                    Just result ->
-                        result
-
-                    Nothing ->
-                        if Match.timerExpired m || Match.phase m /= Play || model.menuOpen then
-                            ( model, Cmd.none )
-
-                        else
-                            let
-                                t1 =
-                                    model.tLeft - dtMs / 1000
-                            in
-                            if t1 <= 0 then
-                                afterMatch
-                                    { model | tLeft = 0, log = pushLog "Tempo scaduto!" model.log }
-                                    (Match.apply ExpireTimer m)
-                                    True
-
-                            else
-                                ( { model | tLeft = t1 }, Cmd.none )
+                    GuestTable.Focus id ->
+                        focusId id
+            )
+        |> Cmd.batch
 
 
 schedule : Int -> Int -> Cmd Msg
@@ -1197,20 +1158,6 @@ isOnlineGuest model =
 guestEmit : Protocol.Action -> Cmd Msg
 guestEmit act =
     Ports.peerCmd (Guest.encodeEmitAct act)
-
-
-guestHumanTap : Model -> ( Model, Cmd Msg )
-guestHumanTap model =
-    case ( model.guest.snap, Conn.me model.connection ) of
-        ( Just snap, Just meId ) ->
-            if model.menuOpen || snap.ov || snap.pa || snap.w < 0 || not (Guest.mine meId snap.w snap) then
-                ( model, Cmd.none )
-
-            else
-                ( model, guestEmit (Protocol.Tap snap.s) )
-
-        _ ->
-            ( model, Cmd.none )
 
 
 seatIsAuto : Model -> Int -> Bool
@@ -1419,85 +1366,31 @@ beginOnlineMatch model =
 
                 Just inMatch ->
                     let
-                        seed1 =
-                            modBy 2147483647 (model.seed * 1103515245 + 12345)
-
-                        deck =
-                            Session.shuffleDeck seed1 Match.buildDeck
-
-                        dealer =
-                            modBy n seed1
-
-                        m0 =
-                            Session.startMatch
-                                { names = List.map .name plans
-                                , cpus = List.map .cpu plans
-                                , dealer = dealer
-                                , deck = deck
-                                , minSeconds = model.settings.min
-                                }
-
                         h =
                             model.host
 
-                        episode =
-                            "e" ++ String.fromInt seed1
-
-                        host1 =
-                            { h
-                                | bindings = Host.bindingsFromPlans plans
-                                , episode = episode
-                                , seq = 0
-                                , waitSeq = 0
-                                , pauseSeat = -1
-                                , lastSent = 0
-                                , fxq = []
-                            }
-
-                        dealerName =
-                            Session.seatName m0 dealer
-
-                        nextName =
-                            Session.seatName m0 (Match.nextSeat m0)
-
-                        centerN =
-                            List.length (Match.center m0)
-
-                        logs =
-                            ([ "Mazziere: " ++ dealerName ++ ". Comincia " ++ nextName ++ "." ]
-                                ++ (if centerN > 0 then
-                                        [ String.fromInt centerN ++ " carte avanzate vanno al centro." ]
-
-                                    else
-                                        []
-                                   )
-                            )
-                                |> List.reverse
-
-                        sid =
-                            model.scheduleId + 1
-
-                        next =
+                        base =
                             { model
                                 | connection = inMatch
-                                , app = App.enterHost m0 model.app |> Maybe.withDefault model.app
-                                , log = logs
-                                , paused = False
                                 , menuOpen = False
-                                , tLeft = toFloat (Match.timerSet m0)
-                                , scheduleId = sid
-                                , afkLeft = Nothing
-                                , swapSel = Nothing
-                                , winnerName = Nothing
-                                , seed = seed1
-                                , fxOverlay = Fx.emptyOverlay
-                                , slapId = Nothing
-                                , host = host1
                                 , onlineStatus = ""
+                                , host =
+                                    { h
+                                        | bindings = Host.bindingsFromPlans plans
+                                        , lastSent = 0
+                                    }
                             }
+
+                        result =
+                            HostTable.begin (hostConfig base)
+                                { plans = plans
+                                , seed = model.seed
+                                , minSeconds = model.settings.min
+                                , scheduleId = model.scheduleId
+                                , fxGen = model.fxGen
+                                }
                     in
-                    broadcastHost next
-                        |> (\( m2, bcmd ) -> ( m2, Cmd.batch [ schedule sid 900, bcmd ] ))
+                    applyHostEnter base result
 
 
 rematchOnline : Model -> ( Model, Cmd Msg )
@@ -1515,69 +1408,30 @@ rematchOnline model =
                         (Match.seats m)
                         present
 
-                n =
-                    List.length plans
-
-                seed1 =
-                    modBy 2147483647 (model.seed * 1103515245 + 12345)
-
-                deck =
-                    Session.shuffleDeck seed1 Match.buildDeck
-
-                dealer =
-                    modBy (max 1 n) seed1
-
-                m0 =
-                    Session.startMatch
-                        { names = List.map .name plans
-                        , cpus = List.map .cpu plans
-                        , dealer = dealer
-                        , deck = deck
-                        , minSeconds = model.settings.min
-                        }
-
                 h =
                     model.host
 
-                host1 =
-                    { h
-                        | bindings = Host.bindingsFromPlans plans
-                        , episode = "e" ++ String.fromInt seed1
-                        , seq = 0
-                        , waitSeq = 0
-                        , pauseSeat = -1
-                        , lastSent = 0
-                        , fxq = []
-                    }
-
-                sid =
-                    model.scheduleId + 1
-
-                next =
+                base =
                     { model
-                        | app = App.rematchHost m0 model.app |> Maybe.withDefault model.app
-                        , log =
-                            [ "Mazziere: "
-                                ++ Session.seatName m0 dealer
-                                ++ ". Comincia "
-                                ++ Session.seatName m0 (Match.nextSeat m0)
-                                ++ "."
-                            ]
-                        , paused = False
-                        , menuOpen = False
-                        , tLeft = toFloat (Match.timerSet m0)
-                        , scheduleId = sid
-                        , afkLeft = Nothing
-                        , swapSel = Nothing
-                        , winnerName = Nothing
-                        , seed = seed1
-                        , fxOverlay = Fx.emptyOverlay
-                        , slapId = Nothing
-                        , host = host1
+                        | menuOpen = False
+                        , host =
+                            { h
+                                | bindings = Host.bindingsFromPlans plans
+                                , lastSent = 0
+                            }
                     }
+
+                result =
+                    HostTable.rematch (hostConfig base)
+                        { plans = plans
+                        , seed = model.seed
+                        , minSeconds = model.settings.min
+                        , scheduleId = model.scheduleId
+                        , fxGen = model.fxGen
+                        }
+                        m
             in
-            broadcastHost next
-                |> (\( m2, bcmd ) -> ( m2, Cmd.batch [ schedule sid 900, bcmd ] ))
+            applyHostRematch base result
 
         _ ->
             ( model, Cmd.none )
@@ -1764,18 +1618,36 @@ handleGuestSt value model =
                 ( model, Cmd.none )
 
             else
-                case Guest.applySt msg.snap model.guest of
-                    Guest.Closed ->
+                case GuestTable.apply msg.snap (guestConfig model) model.guest (guestState model) of
+                    GuestTable.Closed ->
                         guestTableClosed "Tavolo chiuso." model
 
-                    Guest.Ignored ->
+                    GuestTable.Ignored ->
                         ( model, Cmd.none )
 
-                    Guest.Invalid ->
+                    GuestTable.Invalid ->
                         ( model, Cmd.none )
 
-                    Guest.Accepted g1 ->
-                        applyGuestAccepted g1 msg.snap model
+                    GuestTable.Applied g1 st1 effects ->
+                        let
+                            conn1 =
+                                if Conn.isLobby model.connection then
+                                    Conn.step MatchStarted model.connection |> Maybe.withDefault model.connection
+
+                                else
+                                    model.connection
+
+                            base =
+                                { model
+                                    | connection = conn1
+                                    , app = App.syncGuest msg.snap model.app |> Maybe.withDefault model.app
+                                    , onlineStatus = ""
+                                }
+
+                            ( m2, cmd ) =
+                                applyGuest base ( g1, st1, effects )
+                        in
+                        ( m2, cmd )
 
 
 guestTableClosed : String -> Model -> ( Model, Cmd Msg )
@@ -1820,148 +1692,6 @@ guestTableClosed status model =
                       }
                     , Cmd.none
                     )
-
-
-applyGuestAccepted : Guest.GuestState -> Protocol.Snapshot -> Model -> ( Model, Cmd Msg )
-applyGuestAccepted g1 snap model =
-    let
-        conn1 =
-            if Conn.isLobby model.connection then
-                Conn.step MatchStarted model.connection |> Maybe.withDefault model.connection
-
-            else
-                model.connection
-
-        over =
-            snap.ov || snap.go /= Nothing
-
-        localFx =
-            fxFromProtocol snap.fx
-
-        gated =
-            Fx.gateSound model.settings.sound localFx
-
-        overlay =
-            Fx.overlayFrom localFx
-
-        gen =
-            if hasOverlayVisual overlay then
-                model.fxGen + 1
-
-            else
-                model.fxGen
-
-        clearMs =
-            overlayClearMs model.settings.tk overlay
-
-        motion =
-            model.motion
-                |> (\st ->
-                        if overlay.toast /= Nothing then
-                            animateToast st
-
-                        else
-                            st
-                   )
-                |> (\st ->
-                        if overlay.shout /= Nothing then
-                            animateShout st
-
-                        else
-                            st
-                   )
-                |> (\st ->
-                        if snap.pr /= Nothing || over then
-                            animateModal st
-
-                        else
-                            st
-                   )
-
-        nextOverlay =
-            mergeFxOverlay overlay model.fxOverlay
-
-        mediaCmd =
-            gated
-                |> Fx.mediaCmds
-                |> List.map Ports.mediaCmd
-                |> Cmd.batch
-
-        clearCmd =
-            if hasOverlayVisual overlay then
-                Process.sleep (toFloat clearMs)
-                    |> Task.perform (\_ -> FxClear gen)
-
-            else
-                Cmd.none
-
-        winnerName =
-            case snap.go of
-                Just go ->
-                    Just go.w
-
-                Nothing ->
-                    model.winnerName
-
-        slapId =
-            snap.top
-                |> List.reverse
-                |> List.head
-                |> Maybe.map .id
-    in
-    ( { model
-        | connection = conn1
-        , guest = g1
-        , app = App.syncGuest snap model.app |> Maybe.withDefault model.app
-        , menuOpen =
-            if snap.pa then
-                False
-
-            else
-                model.menuOpen
-        , paused = snap.pa
-        , swapSel =
-            if snap.pr == Nothing then
-                Nothing
-
-            else
-                model.swapSel
-        , winnerName = winnerName
-        , log = snap.lg
-        , tLeft = g1.displayTl
-        , fxOverlay = nextOverlay
-        , fxGen = gen
-        , slapId = slapId
-        , motion = motion
-        , onlineStatus = ""
-      }
-    , Cmd.batch [ mediaCmd, clearCmd ]
-    )
-
-
-fxFromProtocol : List Protocol.FxEvent -> List Fx.Fx
-fxFromProtocol =
-    List.filterMap
-        (\fx ->
-            case fx of
-                Protocol.Sfx k ->
-                    Just (Fx.Sfx k)
-
-                Protocol.Buzz ms ->
-                    Just (Fx.Buzz (Fx.BuzzMs ms))
-
-                Protocol.Toast b s ->
-                    Just (Fx.Toast { big = b, sub = s })
-
-                Protocol.Shout w ->
-                    Just (Fx.Shout w)
-
-                Protocol.Take o n big ->
-                    Just (Fx.Take { owner = o, n = n, big = big })
-
-                Protocol.UnknownFx _ ->
-                    Nothing
-        )
 
 
 handlePeersWire : Decode.Value -> Model -> ( Model, Cmd Msg )
@@ -2075,15 +1805,23 @@ applyHostPresence left rejoining model =
                 next =
                     { model
                         | host = { h | bindings = b2 }
-                        , app = App.putMatch m4 model.app
                         , log = logs2
                     }
-            in
-            if afterLeft.needClear && not model.paused then
-                afterMatch next m4 True
 
-            else if b2 /= model.host.bindings || m4 /= m0 then
-                afterMatch next m4 (afterLeft.needResolve || afterLeft.needClear)
+                reschedule =
+                    if afterLeft.needClear && not model.paused then
+                        True
+
+                    else
+                        afterLeft.needResolve || afterLeft.needClear
+            in
+            if b2 /= model.host.bindings || m4 /= m0 then
+                applyHost next
+                    (HostTable.update (HostTable.Commit m4 reschedule)
+                        (hostConfig next)
+                        m0
+                        (hostState next)
+                    )
 
             else
                 ( next, Cmd.none )
@@ -2120,10 +1858,11 @@ handleHostAct peer action model =
                                 ( model, Cmd.none )
 
                             else
-                                afterMatch model (Match.apply Step { m | waiting = False }) True
+                                applyHost model
+                                    (HostTable.update HostTable.HumanTap (hostConfig model) m (hostState model))
 
                         Host.DoAnswer ans ->
-                            applyAnswer ans model
+                            hostAnswer ans model
 
                         Host.DoPause ->
                             if model.paused || Match.isOver m || model.menuOpen then
@@ -2131,24 +1870,24 @@ handleHostAct peer action model =
 
                             else
                                 let
-                                    h =
-                                        model.host
-
-                                    next =
-                                        { model
-                                            | paused = True
-                                            , menuOpen = True
-                                            , afkLeft = Just (toFloat Match.afkMs)
-                                            , log = pushLog "Pausa (max 10 secondi)." model.log
-                                            , host = { h | pauseSeat = seat }
-                                            , motion = animateModal model.motion
-                                        }
+                                    ( m2, cmd ) =
+                                        applyHost model
+                                            (HostTable.update (HostTable.Pause { pauseSeat = seat })
+                                                (hostConfig model)
+                                                m
+                                                (hostState model)
+                                            )
                                 in
-                                broadcastHost next
+                                ( { m2 | menuOpen = True, motion = animateModal m2.motion }, cmd )
 
                         Host.DoResume ->
                             if model.paused && model.host.pauseSeat == seat then
-                                resumePlay False model
+                                applyHost { model | menuOpen = False }
+                                    (HostTable.update (HostTable.Resume False)
+                                        (hostConfig { model | menuOpen = False })
+                                        m
+                                        (hostState model)
+                                    )
 
                             else
                                 ( model, Cmd.none )
@@ -2174,25 +1913,30 @@ handleHostAct peer action model =
 
                                 nm =
                                     Session.seatName m seat
+
+                                logged =
+                                    { next
+                                        | log =
+                                            pushLog
+                                                (if on then
+                                                    nm ++ ": autoplay attivo."
+
+                                                 else
+                                                    nm ++ ": autoplay spento."
+                                                )
+                                                model.log
+                                    }
                             in
                             if on then
-                                if Match.prompt m /= Nothing && Session.promptSeat m == Just seat then
-                                    afterMatch
-                                        { next | log = pushLog (nm ++ ": autoplay attivo.") model.log }
-                                        (Match.autoResolve m)
-                                        True
+                                case HostTable.update HostTable.AutoKick (hostConfig logged) m (hostState logged) of
+                                    ( _, _, [] ) ->
+                                        broadcastHost logged
 
-                                else if Match.isWaiting m && Match.nextSeat m == seat then
-                                    afterMatch
-                                        { next | log = pushLog (nm ++ ": autoplay attivo.") model.log }
-                                        (Match.apply Step { m | waiting = False })
-                                        True
-
-                                else
-                                    broadcastHost { next | log = pushLog (nm ++ ": autoplay attivo.") model.log }
+                                    triple ->
+                                        applyHost logged triple
 
                             else
-                                broadcastHost { next | log = pushLog (nm ++ ": autoplay spento.") model.log }
+                                broadcastHost logged
 
 
 handleJoinFailed : String -> Model -> ( Model, Cmd Msg )
@@ -2514,16 +2258,6 @@ focusId id =
 withFocus : String -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
 withFocus id ( model, cmd ) =
     ( model, Cmd.batch [ cmd, focusId id ] )
-
-
-promptDialog : Maybe Prompt -> Ui.DialogSpec
-promptDialog prompt =
-    case prompt of
-        Just (Swap _) ->
-            Ui.dialogSpec "prompt-swap-title"
-
-        _ ->
-            Ui.dialogSpec "prompt-rg-title"
 
 
 dialogAttrs : Model -> Ui.DialogSpec -> List (Attribute Msg)
@@ -4171,78 +3905,6 @@ jackpotLetters s step colors =
                         )
                         [ text (String.fromChar ch) ]
             )
-
-
-hasOverlayVisual : Fx.Overlay -> Bool
-hasOverlayVisual o =
-    o.toast /= Nothing || o.shout /= Nothing || o.take /= Nothing || o.jackpot /= Nothing
-
-
-mergeFxOverlay : Fx.Overlay -> Fx.Overlay -> Fx.Overlay
-mergeFxOverlay incoming current =
-    if not (hasOverlayVisual incoming) then
-        current
-
-    else
-        { toast =
-            case incoming.toast of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.toast
-        , shout =
-            case incoming.shout of
-                Just w ->
-                    Just w
-
-                Nothing ->
-                    current.shout
-        , take =
-            case incoming.take of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.take
-        , jackpot =
-            case incoming.jackpot of
-                Just lv ->
-                    Just lv
-
-                Nothing ->
-                    current.jackpot
-        }
-
-
-overlayClearMs : Speed -> Fx.Overlay -> Int
-overlayClearMs tk overlay =
-    let
-        showMs =
-            max (Fx.tkMs tk).show
-                (if overlay.shout /= Nothing then
-                    1350
-
-                 else
-                    0
-                )
-
-        takeMs =
-            case overlay.take of
-                Just t ->
-                    Fx.scheduleHold tk [ Fx.Take t ]
-
-                Nothing ->
-                    0
-
-        jackpotMs =
-            if overlay.jackpot /= Nothing then
-                2100
-
-            else
-                0
-    in
-    max showMs (max takeMs jackpotMs)
 
 
 takeFlyNodes : Model -> Int -> Int -> List (Html Msg)

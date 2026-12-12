@@ -16,24 +16,27 @@
 | item | status | commits | plan | notes |
 |------|--------|---------|------|-------|
 | 01-app-fsm | done | `7e112e3` | `.scratch/app-fsm/01-app-fsm/PLAN.md` | landed |
-| 02-local-table-module | done | `99ffc61` | `.scratch/app-fsm/02-local-table-module/PLAN.md` | landed |
-| 03-online-table-module | open | — | — | wait for 02 (Main overlap) |
+| 02-local-table-module | done | `da7a3f1` | `.scratch/app-fsm/02-local-table-module/PLAN.md` | landed |
+| 03-online-table-module | done | `9588b69` | `.scratch/app-fsm/03-online-table-module/PLAN.md` | landed |
 | 04-main-thin-views | open | — | — | blocked by 02+03 |
 | 05-peer-thin | open | — | — | blocked by 04 |
 | 06-match-internal-fsm | open | — | — | after 05 preferred |
 
 ## Landed
 
-- **01-app-fsm** — `7e112e3` (2026-12-12): `src/App.elm` + Main wire; Table Local|Host Match | Guest Snapshot; 174 tests; build green; browser smoke OK. Via [Tier-2 01-app-fsm](d0e5ee9c-ce2b-4f19-bf29-000b708cf0d8). Tip re-verified 174 + build.
-- **02-local-table-module** — `99ffc61` (2026-12-12): `Local.Table` begin/update + Effects; Main forwards local play; 187 tests; build green.
+- **01-app-fsm** — `7e112e3` (2026-12-12): `src/App.elm` + Main wire; 174 tests. Via [Tier-2 01-app-fsm](d0e5ee9c-ce2b-4f19-bf29-000b708cf0d8).
+- **02-local-table-module** — `da7a3f1` (2026-12-12): `Local.Table` begin/update + Effects; Main forwards local play; 187 tests; tip re-verified. Via [Tier-2 02-local-table](697cb614-a8cb-4be3-9912-e0f081d21155).
+- **03-online-table-module** — `9588b69` (2026-12-12): `Online.HostTable` / `Online.GuestTable` begin/update + Effects; Main maps Broadcast/EmitAct; 204 tests. Via tier-2.
 
 ## Decisions
 
-- **2026-12-12** — Interview: grain FSM→splits; no Lobby state (create/join in Setup); `App.elm` + View modules; tracker `.scratch/app-fsm/`; baseline `ef37b66`; **no stop after 01**; include **05 peer-thin** and **06 Match internal FSM** in this round (user `/coordinate`).
-- **2026-12-12** — Pattern: mirror `Online.Connection` + package example (`State` / `Allowed` phantoms). Package already in `elm.json`.
-- **2026-12-12** — Table play payload: Local/Host = `Match.Match`; Guest = `Protocol.Snapshot`.
-- **2026-12-12** — **agent-decided** (01): test module `AppFsm`; Event/step helpers; Guest Over prefers `App.snapshot`; nits deferred.
-- **2026-12-12** — Dispatch 02 before 03 (shared `Main.elm`).
+- **2026-12-12** — Interview: grain FSM→splits; no Lobby; App + Views; tracker `.scratch/app-fsm/`; baseline `ef37b66`; no stop after 01; 05 peer-thin + 06 Match FSM in round.
+- **2026-12-12** — Pattern: `Online.Connection` + elm-state-machines phantoms.
+- **2026-12-12** — Table play: Local/Host Match | Guest Snapshot.
+- **2026-12-12** — **agent-decided** (01): `AppFsm` tests; Guest Over prefers `App.snapshot`; nits deferred.
+- **2026-12-12** — 02 before 03 (Main overlap).
+- **2026-12-12** — **agent-decided** (02): new `Local/Table.elm`; Match in/out + State/Effect; Main owns Subs; PauseMenu/Focus nits deferred.
+- **2026-12-12** — **agent-decided** (03): new `Online/HostTable.elm` + `Online/GuestTable.elm` (not deepen Host/Guest); Broadcast/EmitAct Effects; Host afterMatch Host-only; SetAuto→Broadcast mirror DoAuto; views → 04; seq/rematch nits deferred.
 
 ## Open questions
 
