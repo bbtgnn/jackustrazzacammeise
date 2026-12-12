@@ -26,7 +26,6 @@ Pure play loop is `begin`/`rematch`/`step` + Effect (test seam); `update` maps E
 
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
-import Browser.Events
 import Domain.Match as Match exposing (Match, Prompt(..), RegStage(..))
 import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
 import Html as Html
@@ -40,6 +39,7 @@ import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Role(..))
 import Online.Host as Host
 import Online.Protocol as Protocol
+import Page.Table.Pacing as Pacing
 import Page.Table.Shared as Shared
 import Ports
 import Process
@@ -64,6 +64,7 @@ type alias Model =
     , menuOpen : Bool
     , tLeft : Float
     , scheduleId : Int
+    , scheduleLeft : Maybe Float
     , afkLeft : Maybe Float
     , winnerName : Maybe String
     , fxOverlay : Fx.Overlay
@@ -172,6 +173,7 @@ withMatch m =
         , menuOpen = False
         , tLeft = toFloat (Match.timerSet m)
         , scheduleId = 0
+        , scheduleLeft = Nothing
         , afkLeft = Nothing
         , winnerName = Nothing
         , fxOverlay = Fx.emptyOverlay
@@ -302,6 +304,7 @@ dealMatch deal session bindings cpuFill =
                 , menuOpen = False
                 , tLeft = toFloat (Match.timerSet m0)
                 , scheduleId = sid
+                , scheduleLeft = Just 900
                 , afkLeft = Nothing
                 , winnerName = Nothing
                 , fxOverlay = Fx.emptyOverlay
@@ -428,8 +431,11 @@ update msg cfg model =
             let
                 ( model1, effects ) =
                     step msg cfg model
+
+                model2 =
+                    applyState (Pacing.armSchedule (pacingEffects effects) (toState model1)) model1
             in
-            effectsToCmd cfg model1 effects
+            effectsToCmd cfg model2 effects
 
 
 effectsToCmd : Config -> Model -> List Effect -> ( Model, Cmd Msg )
@@ -506,10 +512,7 @@ broadcast cfg model =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Sub.batch
-        [ Browser.Events.onAnimationFrameDelta Clock
-        , Time.every 100 (\_ -> Clock 100)
-        ]
+    Pacing.subscriptions Clock
 
 
 swapToggle : Int -> Config -> Model -> ( Model, List Effect )
@@ -551,141 +554,12 @@ autoKick cfg model =
 
 runSchedule : Config -> Model -> ( Model, List Effect )
 runSchedule cfg model =
-    let
-        m =
-            model.match
-    in
-    if not (Session.canSchedule model.paused (Match.isOver m)) || model.menuOpen then
-        ( model, [] )
-
-    else if Match.prompt m /= Nothing then
-        let
-            seat =
-                Maybe.withDefault -1 (Session.promptSeat m)
-        in
-        if seatIsCpu m seat || cfg.autoForSeat seat then
-            afterMatch cfg model (Match.autoStep m) True
-
-        else
-            ( { model | afkLeft = Just (toFloat Match.afkMs) }
-            , [ Focus (promptFocusId (Match.prompt m)) ]
-            )
-
-    else if Session.needsHumanTap (cfg.autoForSeat (Match.nextSeat m)) m then
-        ( { model
-            | match = Match.beginWait m
-            , afkLeft = Just (toFloat Match.afkMs)
-            , waitSeq = model.seq + 1
-          }
-        , [ Broadcast ]
-        )
-
-    else
-        afterMatch cfg model (Match.apply Match.Step m) True
+    applyOutcome model (Pacing.runSchedule (pacingCfg cfg) (toState model))
 
 
 afterMatch : Config -> Model -> Match -> Bool -> ( Model, List Effect )
 afterMatch cfg prevModel m reschedule =
-    let
-        prev =
-            prevModel.match
-
-        over =
-            Match.isOver m
-
-        winnerName =
-            Match.winner m
-                |> Maybe.map (Session.seatName m)
-
-        sid =
-            prevModel.scheduleId + 1
-
-        events =
-            Fx.diff prev m
-
-        gated =
-            Fx.gateSound cfg.settings.sound events
-
-        hold =
-            Fx.scheduleHold cfg.settings.tk events
-
-        delay =
-            Session.delayMs cfg.settings.speed (Match.phase m) + hold
-
-        overlay =
-            Fx.overlayFrom events
-
-        gen =
-            if hasOverlayVisual overlay then
-                prevModel.fxGen + 1
-
-            else
-                prevModel.fxGen
-
-        clearMs =
-            overlayClearMs cfg.settings.tk overlay
-
-        hadPrompt =
-            Match.prompt prev /= Nothing
-
-        promptGone =
-            hadPrompt && Match.prompt m == Nothing
-
-        schedEffects =
-            if over || not reschedule || prevModel.paused then
-                []
-
-            else
-                [ Schedule sid delay ]
-
-        focusEffects =
-            if promptGone && not over then
-                [ Focus Ui.promptFocusRestore ]
-
-            else
-                []
-
-        media =
-            Fx.mediaCmds gated
-
-        mediaEffects =
-            if List.isEmpty media then
-                []
-
-            else
-                [ Media media ]
-
-        clearEffects =
-            if hasOverlayVisual overlay then
-                [ SleepClearFx gen clearMs ]
-
-            else
-                []
-
-        nextOverlay =
-            mergeFxOverlay overlay prevModel.fxOverlay
-
-        model1 =
-            { prevModel
-                | match = m
-                , winnerName = winnerName
-                , scheduleId = sid
-                , afkLeft = Nothing
-                , swapSel =
-                    if Match.prompt m == Nothing then
-                        Nothing
-
-                    else
-                        prevModel.swapSel
-                , fxOverlay = nextOverlay
-                , fxGen = gen
-                , slapId = Fx.slapCardId (Just prev) m
-                , fxq = prevModel.fxq ++ Host.fxFromLocal gated
-            }
-    in
-    ( model1
-    , schedEffects ++ focusEffects ++ mediaEffects ++ clearEffects ++ [ Broadcast ]
-    )
+    applyOutcome prevModel (Pacing.afterMatch (pacingCfg cfg) (toState prevModel) m reschedule)
 
 
 humanTap : Config -> Model -> ( Model, List Effect )
@@ -694,17 +568,11 @@ humanTap cfg model =
         ( model, [] )
 
     else
-        afterMatch cfg
-            model
-            (Match.apply Match.Step
-                (let
-                    m =
-                        model.match
-                 in
-                 { m | waiting = False }
-                )
-            )
-            True
+        let
+            m =
+                model.match
+        in
+        afterMatch cfg model (Match.apply Match.Step { m | waiting = False }) True
 
 
 applyAnswer : Match.Answer -> Config -> Model -> ( Model, List Effect )
@@ -734,123 +602,135 @@ pauseNow pauseSeat model =
 
 resumePlay : Bool -> Config -> Model -> ( Model, List Effect )
 resumePlay auto cfg model =
-    if not model.paused then
-        ( model, [] )
-
-    else
-        let
-            base =
-                { model | paused = False, menuOpen = False, afkLeft = Nothing, pauseSeat = -1 }
-
-            sid =
-                model.scheduleId + 1
-
-            m =
-                model.match
-        in
-        if auto then
-            if Match.isWaiting m then
-                afterMatch cfg
-                    { base | log = pushLog "Pausa finita: si riparte." model.log, scheduleId = sid }
-                    (Match.apply Match.Step { m | waiting = False })
-                    True
-
-            else if Match.prompt m /= Nothing then
-                afterMatch cfg
-                    { base | log = pushLog "Pausa finita: si riparte." model.log, scheduleId = sid }
-                    (Match.autoStep m)
-                    True
+    let
+        cleared =
+            if model.paused then
+                { model | pauseSeat = -1 }
 
             else
-                ( { base | scheduleId = sid, log = pushLog "Pausa finita: si riparte." model.log }
-                , [ Schedule sid 300, Broadcast ]
-                )
-
-        else
-            ( { base | scheduleId = sid }
-            , [ Schedule sid 300, Broadcast ]
-            )
+                model
+    in
+    applyOutcome cleared (Pacing.resumePlay auto (pacingCfg cfg) (toState cleared))
 
 
 tickClock : Float -> Config -> Model -> ( Model, List Effect )
 tickClock dtMs cfg model =
+    applyOutcome model (Pacing.tickClock dtMs (pacingCfg cfg) (toState model))
+
+
+pacingCfg : Config -> Pacing.Config
+pacingCfg cfg =
+    { settings = cfg.settings
+    , autoForSeat = cfg.autoForSeat
+    }
+
+
+toState : Model -> Pacing.State
+toState model =
+    { match = model.match
+    , paused = model.paused
+    , menuOpen = model.menuOpen
+    , tLeft = model.tLeft
+    , scheduleId = model.scheduleId
+    , scheduleLeft = model.scheduleLeft
+    , afkLeft = model.afkLeft
+    , swapSel = model.swapSel
+    , winnerName = model.winnerName
+    , fxOverlay = model.fxOverlay
+    , fxGen = model.fxGen
+    , slapId = model.slapId
+    , log = model.log
+    }
+
+
+applyState : Pacing.State -> Model -> Model
+applyState s model =
+    { model
+        | match = s.match
+        , paused = s.paused
+        , menuOpen = s.menuOpen
+        , tLeft = s.tLeft
+        , scheduleId = s.scheduleId
+        , scheduleLeft = s.scheduleLeft
+        , afkLeft = s.afkLeft
+        , swapSel = s.swapSel
+        , winnerName = s.winnerName
+        , fxOverlay = s.fxOverlay
+        , fxGen = s.fxGen
+        , slapId = s.slapId
+        , log = s.log
+    }
+
+
+fromPacingEffect : Pacing.Effect -> Effect
+fromPacingEffect e =
+    case e of
+        Pacing.Schedule sid ms ->
+            Schedule sid ms
+
+        Pacing.Media vals ->
+            Media vals
+
+        Pacing.Focus id ->
+            Focus id
+
+        Pacing.SleepClearFx gen ms ->
+            SleepClearFx gen ms
+
+
+pacingEffects : List Effect -> List Pacing.Effect
+pacingEffects effects =
+    List.filterMap
+        (\e ->
+            case e of
+                Schedule sid ms ->
+                    Just (Pacing.Schedule sid ms)
+
+                Media vals ->
+                    Just (Pacing.Media vals)
+
+                Focus id ->
+                    Just (Pacing.Focus id)
+
+                SleepClearFx gen ms ->
+                    Just (Pacing.SleepClearFx gen ms)
+
+                Broadcast ->
+                    Nothing
+        )
+        effects
+
+
+applyOutcome : Model -> Pacing.Outcome -> ( Model, List Effect )
+applyOutcome model outcome =
     let
-        m =
-            model.match
+        model1 =
+            applyState outcome.state model
+
+        model2 =
+            if List.isEmpty outcome.gated then
+                model1
+
+            else
+                { model1 | fxq = model1.fxq ++ Host.fxFromLocal outcome.gated }
+
+        model3 =
+            if outcome.beganWait then
+                { model2 | waitSeq = model2.seq + 1 }
+
+            else
+                model2
+
+        effects =
+            List.map fromPacingEffect outcome.effects
+                ++ (if outcome.hostSync then
+                        [ Broadcast ]
+
+                    else
+                        []
+                   )
     in
-    if Match.isOver m then
-        ( model, [] )
-
-    else if model.paused then
-        case model.afkLeft of
-            Just left ->
-                let
-                    left1 =
-                        left - dtMs
-                in
-                if left1 <= 0 then
-                    resumePlay True cfg model
-
-                else
-                    ( { model | afkLeft = Just left1 }, [] )
-
-            Nothing ->
-                ( model, [] )
-
-    else
-        case model.afkLeft of
-            Just left ->
-                let
-                    left1 =
-                        left - dtMs
-                in
-                if left1 <= 0 then
-                    if Match.isWaiting m then
-                        afterMatch cfg
-                            { model
-                                | log =
-                                    pushLog
-                                        (Session.afkWaitLog (Session.seatName m (Match.nextSeat m)))
-                                        model.log
-                            }
-                            (Match.apply Match.ExpireAfk m)
-                            True
-
-                    else if Match.prompt m /= Nothing then
-                        let
-                            nm =
-                                Session.promptSeat m
-                                    |> Maybe.map (Session.seatName m)
-                                    |> Maybe.withDefault "Qualcuno"
-                        in
-                        afterMatch cfg
-                            { model | log = pushLog (Session.afkPromptLog nm) model.log }
-                            (Match.apply Match.ExpireAfk m)
-                            True
-
-                    else
-                        ( { model | afkLeft = Nothing }, [] )
-
-                else
-                    ( { model | afkLeft = Just left1 }, [] )
-
-            Nothing ->
-                if Match.timerExpired m || Match.phase m /= Match.Play || model.menuOpen then
-                    ( model, [] )
-
-                else
-                    let
-                        t1 =
-                            model.tLeft - dtMs / 1000
-                    in
-                    if t1 <= 0 then
-                        afterMatch cfg
-                            { model | tLeft = 0, log = pushLog "Tempo scaduto!" model.log }
-                            (Match.apply Match.ExpireTimer m)
-                            True
-
-                    else
-                        ( { model | tLeft = t1 }, [] )
+    ( model3, effects )
 
 
 
@@ -871,86 +751,6 @@ pushLog line log =
     List.take 30 (line :: log)
 
 
-promptFocusId : Maybe Prompt -> String
-promptFocusId prompt =
-    case prompt of
-        Just (Swap _) ->
-            (Ui.dialogSpec "prompt-swap-title").focusId
-
-        _ ->
-            (Ui.dialogSpec "prompt-rg-title").focusId
-
-
-hasOverlayVisual : Fx.Overlay -> Bool
-hasOverlayVisual o =
-    o.toast /= Nothing || o.shout /= Nothing || o.take /= Nothing || o.jackpot /= Nothing
-
-
-mergeFxOverlay : Fx.Overlay -> Fx.Overlay -> Fx.Overlay
-mergeFxOverlay incoming current =
-    if not (hasOverlayVisual incoming) then
-        current
-
-    else
-        { toast =
-            case incoming.toast of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.toast
-        , shout =
-            case incoming.shout of
-                Just w ->
-                    Just w
-
-                Nothing ->
-                    current.shout
-        , take =
-            case incoming.take of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.take
-        , jackpot =
-            case incoming.jackpot of
-                Just lv ->
-                    Just lv
-
-                Nothing ->
-                    current.jackpot
-        }
-
-
-overlayClearMs : Speed -> Fx.Overlay -> Int
-overlayClearMs tk overlay =
-    let
-        showMs =
-            max (Fx.tkMs tk).show
-                (if overlay.shout /= Nothing then
-                    1350
-
-                 else
-                    0
-                )
-
-        takeMs =
-            case overlay.take of
-                Just t ->
-                    Fx.scheduleHold tk [ Fx.Take t ]
-
-                Nothing ->
-                    0
-
-        jackpotMs =
-            if overlay.jackpot /= Nothing then
-                2100
-
-            else
-                0
-    in
-    max showMs (max takeMs jackpotMs)
 
 
 -- VIEW
