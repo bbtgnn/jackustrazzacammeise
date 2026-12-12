@@ -2,6 +2,7 @@
 /**
  * Local Elm dx: sync public → dist, serve the app, run elm-watch hot.
  * elm-watch's own HTTP port is only the WebSocket UI — not the game.
+ * App URL is printed after the first "Compilation finished" line.
  */
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
@@ -12,6 +13,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist");
 const APP_PORT = Number(process.env.APP_PORT || 4173);
+const APP_URL = `http://127.0.0.1:${APP_PORT}/`;
 
 function syncPublic() {
   const r = spawnSync("npm", ["run", "sync:public"], {
@@ -75,15 +77,15 @@ function startAppServer() {
     });
   });
 
-  server.listen(APP_PORT, "127.0.0.1", () => {
-    const url = `http://127.0.0.1:${APP_PORT}/`;
-    console.log("");
-    console.log("  App URL:  " + url);
-    console.log("  (elm-watch WebSocket is separate — ignore its / page)");
-    console.log("");
-  });
-
+  server.listen(APP_PORT, "127.0.0.1");
   return server;
+}
+
+function printAppUrl() {
+  console.log("");
+  console.log("  App URL:  " + APP_URL);
+  console.log("  (elm-watch WebSocket is separate — ignore its / page)");
+  console.log("");
 }
 
 syncPublic();
@@ -91,10 +93,37 @@ const appServer = startAppServer();
 
 const watch = spawn("npx", ["elm-watch", "hot"], {
   cwd: root,
-  stdio: "inherit",
+  stdio: ["inherit", "pipe", "pipe"],
   env: process.env,
   shell: process.platform === "win32",
 });
+
+let printedAppUrl = false;
+let stdoutBuf = "";
+let stderrBuf = "";
+
+function onWatchChunk(chunk, stream) {
+  const text = chunk.toString("utf8");
+  stream.write(chunk);
+  if (printedAppUrl) return;
+
+  if (stream === process.stdout) {
+    stdoutBuf += text;
+    if (stdoutBuf.length > 8000) stdoutBuf = stdoutBuf.slice(-4000);
+  } else {
+    stderrBuf += text;
+    if (stderrBuf.length > 8000) stderrBuf = stderrBuf.slice(-4000);
+  }
+
+  const combined = stdoutBuf + "\n" + stderrBuf;
+  if (/Compilation finished/i.test(combined)) {
+    printedAppUrl = true;
+    printAppUrl();
+  }
+}
+
+watch.stdout.on("data", (c) => onWatchChunk(c, process.stdout));
+watch.stderr.on("data", (c) => onWatchChunk(c, process.stderr));
 
 function shutdown(code) {
   try {
