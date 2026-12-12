@@ -22,13 +22,14 @@ import Online.GuestTable as GuestTable
 import Online.Host as Host
 import Online.HostTable as HostTable
 import Online.Protocol as Protocol
+import Page.Lobby as Lobby
+import Page.Setup as Setup
 import Ports
 import Process
 import Task
 import Time
 import View.GuestTable as GuestTableView
 import View.Over as Over
-import Page.Setup as Setup
 import View.Table as TableView
 
 
@@ -62,6 +63,7 @@ type alias Model =
 
 
 {-| Flat working state for update/view; packed into `{ env, screen }`.
+Online wire session lives on Lobby.Model or Table/Over PlayBag — not here.
 -}
 type alias Work =
     { mode : Setup.Mode
@@ -81,12 +83,18 @@ type alias Work =
     , slapId : Maybe Int
     , motion : Transition.AnimState
     , reducedMotion : Bool
-    , connection : Connection
+    , host : Host.HostState
+    , guest : Guest.GuestState
+    }
+
+
+{-| Online session fields that travel with Lobby / Table bag.
+-}
+type alias Wire =
+    { connection : Connection
     , onlineCode : String
     , onlineStatus : String
     , hostRetries : Int
-    , host : Host.HostState
-    , guest : Guest.GuestState
     , remoteHostId : Maybe String
     , hostGoneArmed : Bool
     , hostGoneCheck : Int
@@ -95,6 +103,7 @@ type alias Work =
 
 type Msg
     = SetupMsg Setup.Msg
+    | LobbyMsg Lobby.Msg
     | SettingsLoaded Decode.Value
     | GotSeed Time.Posix
     | SetSpeed Speed
@@ -148,6 +157,149 @@ init flags =
     )
 
 
+idleWire : Wire
+idleWire =
+    { connection = Conn.idle
+    , onlineCode = ""
+    , onlineStatus = ""
+    , hostRetries = 0
+    , remoteHostId = Nothing
+    , hostGoneArmed = False
+    , hostGoneCheck = 0
+    }
+
+
+wireFromBag : Screen.PlayBag -> Wire
+wireFromBag bag =
+    { connection = bag.connection
+    , onlineCode = bag.onlineCode
+    , onlineStatus = bag.onlineStatus
+    , hostRetries = bag.hostRetries
+    , remoteHostId = bag.remoteHostId
+    , hostGoneArmed = bag.hostGoneArmed
+    , hostGoneCheck = bag.hostGoneCheck
+    }
+
+
+wireFromLobby : Lobby.Model -> Wire
+wireFromLobby l =
+    { connection = l.connection
+    , onlineCode = l.onlineCode
+    , onlineStatus = l.onlineStatus
+    , hostRetries = l.hostRetries
+    , remoteHostId = l.remoteHostId
+    , hostGoneArmed = l.hostGoneArmed
+    , hostGoneCheck = l.hostGoneCheck
+    }
+
+
+wire : Work -> Wire
+wire w =
+    case Screen.lobby w.screen of
+        Just l ->
+            wireFromLobby l
+
+        Nothing ->
+            case Screen.table w.screen of
+                Just t ->
+                    wireFromBag t.bag
+
+                Nothing ->
+                    case Screen.over w.screen of
+                        Just o ->
+                            wireFromBag o.bag
+
+                        Nothing ->
+                            idleWire
+
+
+putWireOnBag : Wire -> Screen.PlayBag -> Screen.PlayBag
+putWireOnBag w bag =
+    { bag
+        | connection = w.connection
+        , onlineCode = w.onlineCode
+        , onlineStatus = w.onlineStatus
+        , hostRetries = w.hostRetries
+        , remoteHostId = w.remoteHostId
+        , hostGoneArmed = w.hostGoneArmed
+        , hostGoneCheck = w.hostGoneCheck
+    }
+
+
+mapWire : (Wire -> Wire) -> Work -> Work
+mapWire f model =
+    let
+        w1 =
+            f (wire model)
+    in
+    case Screen.lobby model.screen of
+        Just l ->
+            { model
+                | screen =
+                    Screen.mapLobby
+                        (\_ ->
+                            { l
+                                | connection = w1.connection
+                                , onlineCode = w1.onlineCode
+                                , onlineStatus = w1.onlineStatus
+                                , hostRetries = w1.hostRetries
+                                , remoteHostId = w1.remoteHostId
+                                , hostGoneArmed = w1.hostGoneArmed
+                                , hostGoneCheck = w1.hostGoneCheck
+                                , host = model.host
+                                , guest = model.guest
+                            }
+                        )
+                        model.screen
+            }
+
+        Nothing ->
+            if Screen.isTable model.screen then
+                { model
+                    | screen =
+                        Screen.mapTable
+                            (\t ->
+                                let
+                                    bag =
+                                        t.bag
+                                in
+                                { t
+                                    | bag =
+                                        putWireOnBag w1
+                                            { bag
+                                                | host = model.host
+                                                , guest = model.guest
+                                            }
+                                }
+                            )
+                            model.screen
+                }
+
+            else if Screen.isOver model.screen then
+                { model
+                    | screen =
+                        Screen.mapOver
+                            (\o ->
+                                let
+                                    bag =
+                                        o.bag
+                                in
+                                { o
+                                    | bag =
+                                        putWireOnBag w1
+                                            { bag
+                                                | host = model.host
+                                                , guest = model.guest
+                                            }
+                                }
+                            )
+                            model.screen
+                }
+
+            else
+                model
+
+
 unzip : Model -> Work
 unzip model =
     let
@@ -165,50 +317,42 @@ unzip model =
                             o.bag
 
                         Nothing ->
-                            case Screen.lobby model.screen of
-                                Just l ->
-                                    { empty
-                                        | mode = l.mode
-                                        , connection = l.connection
-                                        , onlineCode = l.onlineCode
-                                        , onlineStatus = l.onlineStatus
-                                        , hostRetries = l.hostRetries
-                                        , host = l.host
-                                        , guest = l.guest
-                                        , remoteHostId = l.remoteHostId
-                                        , hostGoneArmed = l.hostGoneArmed
-                                        , hostGoneCheck = l.hostGoneCheck
-                                    }
+                            empty
 
-                                Nothing ->
-                                    case Screen.setupModel model.screen of
-                                        Just s ->
-                                            { empty
-                                                | mode = s.mode
-                                                , connection = s.connection
-                                                , onlineCode = s.onlineCode
-                                                , onlineStatus = s.onlineStatus
-                                                , hostRetries = s.hostRetries
-                                                , host = s.host
-                                                , guest = s.guest
-                                                , remoteHostId = s.remoteHostId
-                                                , hostGoneArmed = s.hostGoneArmed
-                                                , hostGoneCheck = s.hostGoneCheck
-                                            }
-
-                                        Nothing ->
-                                            empty
-
-        setupSettings =
-            case Screen.setupModel model.screen of
-                Just s ->
-                    s.settings
+        fromScreen =
+            case Screen.lobby model.screen of
+                Just l ->
+                    let
+                        s =
+                            model.env.settings
+                    in
+                    { mode = Setup.Online
+                    , host = l.host
+                    , guest = l.guest
+                    , settings = { s | oname = l.oname, mode = "online" }
+                    , seed = l.seed
+                    }
 
                 Nothing ->
-                    model.env.settings
+                    case Screen.setupModel model.screen of
+                        Just s ->
+                            { mode = s.mode
+                            , host = Host.init
+                            , guest = Guest.init
+                            , settings = s.settings
+                            , seed = model.env.seed
+                            }
+
+                        Nothing ->
+                            { mode = bag.mode
+                            , host = bag.host
+                            , guest = bag.guest
+                            , settings = model.env.settings
+                            , seed = model.env.seed
+                            }
     in
-    { mode = bag.mode
-    , settings = setupSettings
+    { mode = fromScreen.mode
+    , settings = fromScreen.settings
     , screen = model.screen
     , log = bag.log
     , paused = bag.paused
@@ -216,7 +360,7 @@ unzip model =
     , tLeft = bag.tLeft
     , scheduleId = bag.scheduleId
     , afkLeft = bag.afkLeft
-    , seed = model.env.seed
+    , seed = fromScreen.seed
     , swapSel = bag.swapSel
     , winnerName = bag.winnerName
     , fxOverlay = bag.fxOverlay
@@ -224,20 +368,17 @@ unzip model =
     , slapId = bag.slapId
     , motion = model.env.motion
     , reducedMotion = model.env.reducedMotion
-    , connection = bag.connection
-    , onlineCode = bag.onlineCode
-    , onlineStatus = bag.onlineStatus
-    , hostRetries = bag.hostRetries
-    , host = bag.host
-    , guest = bag.guest
-    , remoteHostId = bag.remoteHostId
-    , hostGoneArmed = bag.hostGoneArmed
-    , hostGoneCheck = bag.hostGoneCheck
+    , host = fromScreen.host
+    , guest = fromScreen.guest
     }
 
 
 workBag : Work -> Screen.PlayBag
 workBag w =
+    let
+        w0 =
+            wire w
+    in
     { mode = w.mode
     , log = w.log
     , paused = w.paused
@@ -250,31 +391,27 @@ workBag w =
     , fxOverlay = w.fxOverlay
     , fxGen = w.fxGen
     , slapId = w.slapId
-    , connection = w.connection
-    , onlineCode = w.onlineCode
-    , onlineStatus = w.onlineStatus
-    , hostRetries = w.hostRetries
+    , connection = w0.connection
+    , onlineCode = w0.onlineCode
+    , onlineStatus = w0.onlineStatus
+    , hostRetries = w0.hostRetries
     , host = w.host
     , guest = w.guest
-    , remoteHostId = w.remoteHostId
-    , hostGoneArmed = w.hostGoneArmed
-    , hostGoneCheck = w.hostGoneCheck
+    , remoteHostId = w0.remoteHostId
+    , hostGoneArmed = w0.hostGoneArmed
+    , hostGoneCheck = w0.hostGoneCheck
     }
 
 
 setupFromWork : Work -> Setup.Model
 setupFromWork w =
-    { mode = w.mode
+    { mode =
+        if w.mode == Setup.Online then
+            Setup.Local
+
+        else
+            w.mode
     , settings = w.settings
-    , onlineCode = w.onlineCode
-    , onlineStatus = w.onlineStatus
-    , connection = w.connection
-    , hostRetries = w.hostRetries
-    , host = w.host
-    , guest = w.guest
-    , remoteHostId = w.remoteHostId
-    , hostGoneArmed = w.hostGoneArmed
-    , hostGoneCheck = w.hostGoneCheck
     }
 
 
@@ -290,17 +427,12 @@ zip w =
 
             else if Screen.isLobby w.screen then
                 Screen.mapLobby
-                    (\_ ->
-                        { mode = w.mode
-                        , connection = w.connection
-                        , onlineCode = w.onlineCode
-                        , onlineStatus = w.onlineStatus
-                        , hostRetries = w.hostRetries
-                        , host = w.host
-                        , guest = w.guest
-                        , remoteHostId = w.remoteHostId
-                        , hostGoneArmed = w.hostGoneArmed
-                        , hostGoneCheck = w.hostGoneCheck
+                    (\l ->
+                        { l
+                            | seed = w.seed
+                            , oname = w.settings.oname
+                            , host = w.host
+                            , guest = w.guest
                         }
                     )
                     w.screen
@@ -347,6 +479,9 @@ updateWork msg model =
     case msg of
         SetupMsg setupMsg ->
             handleSetupMsg setupMsg model
+
+        LobbyMsg lobbyMsg ->
+            handleLobbyMsg lobbyMsg model
 
         SettingsLoaded value ->
             case Decode.decodeValue Settings.decoder value of
@@ -550,7 +685,7 @@ updateWork msg model =
                     Just m ->
                         let
                             pauseSeat =
-                                Conn.peers model.connection
+                                Conn.peers (wire model).connection
                                     |> List.filter .sameTab
                                     |> List.head
                                     |> Maybe.andThen
@@ -729,29 +864,46 @@ updateWork msg model =
             ( markHostSent t model, Cmd.none )
 
         PeerMsg value ->
-            handlePeerMsg value model
+            if Screen.isLobby model.screen then
+                case Decode.decodeValue (Decode.field "t" Decode.string) value of
+                    Ok "st" ->
+                        if isOnlineGuest model then
+                            handleGuestSt value model
+
+                        else
+                            handleLobbyMsg (Lobby.PeerMsg value) model
+
+                    _ ->
+                        handleLobbyMsg (Lobby.PeerMsg value) model
+
+            else
+                handlePeerMsg value model
 
         PublishPresence t ->
-            case Conn.role model.connection of
-                Just r ->
-                    let
-                        hiAfter =
-                            case r of
-                                Guest ->
-                                    Task.succeed () |> Task.perform (\_ -> GuestHiAfterPresence)
+            if Screen.isLobby model.screen then
+                handleLobbyMsg (Lobby.PublishPresence t) model
 
-                                _ ->
-                                    Cmd.none
-                    in
-                    ( model
-                    , Cmd.batch
-                        [ Ports.peerCmd (Conn.encodePresence (onlineDisplayName model) r t)
-                        , hiAfter
-                        ]
-                    )
+            else
+                case Conn.role (wire model).connection of
+                    Just r ->
+                        let
+                            hiAfter =
+                                case r of
+                                    Guest ->
+                                        Task.succeed () |> Task.perform (\_ -> GuestHiAfterPresence)
 
-                Nothing ->
-                    ( model, Cmd.none )
+                                    _ ->
+                                        Cmd.none
+                        in
+                        ( model
+                        , Cmd.batch
+                            [ Ports.peerCmd (Conn.encodePresence (onlineDisplayName model) r t)
+                            , hiAfter
+                            ]
+                        )
+
+                    Nothing ->
+                        ( model, Cmd.none )
 
         GuestHiAfterPresence ->
             if isOnlineGuest model then
@@ -761,21 +913,33 @@ updateWork msg model =
                 ( model, Cmd.none )
 
         PeerLeaveAfterClosed ->
-            ( model, Ports.peerCmd Conn.encodeLeave )
+            if Screen.isLobby model.screen then
+                handleLobbyMsg Lobby.PeerLeaveAfterClosed model
+
+            else
+                ( model, Ports.peerCmd Conn.encodeLeave )
 
         HostGoneCheck token ->
-            if token /= model.hostGoneCheck || not model.hostGoneArmed then
+            if Screen.isLobby model.screen then
+                handleLobbyMsg (Lobby.HostGoneCheck token) model
+
+            else if token /= (wire model).hostGoneCheck || not (wire model).hostGoneArmed then
                 ( model, Cmd.none )
 
-            else if Conn.hostPresent (Conn.peers model.connection) then
-                ( { model | hostGoneArmed = False }, Cmd.none )
+            else if Conn.hostPresent (Conn.peers (wire model).connection) then
+                ( mapWire (\w -> { w | hostGoneArmed = False }) model, Cmd.none )
 
             else
                 guestTableClosed "Il banco ha lasciato la partita."
-                    { model
-                        | hostGoneArmed = False
-                        , remoteHostId = Nothing
-                    }
+                    (mapWire
+                        (\w ->
+                            { w
+                                | hostGoneArmed = False
+                                , remoteHostId = Nothing
+                            }
+                        )
+                        model
+                    )
 
         MediaIgnored ->
             ( model, Cmd.none )
@@ -835,15 +999,6 @@ handleSetupMsg setupMsg model =
             { model
                 | mode = setup1.mode
                 , settings = setup1.settings
-                , onlineCode = setup1.onlineCode
-                , onlineStatus = setup1.onlineStatus
-                , connection = setup1.connection
-                , hostRetries = setup1.hostRetries
-                , host = setup1.host
-                , guest = setup1.guest
-                , remoteHostId = setup1.remoteHostId
-                , hostGoneArmed = setup1.hostGoneArmed
-                , hostGoneCheck = setup1.hostGoneCheck
                 , screen = Screen.setup setup1
             }
     in
@@ -883,43 +1038,6 @@ handleSetupMsg setupMsg model =
                 Setup.DecMin ->
                     persist model1
 
-                Setup.OnlineNameInput _ ->
-                    persist model1
-
-                Setup.IncOnlineCpu ->
-                    if isOnlineHost model1 && Conn.isLobby model1.connection then
-                        let
-                            h =
-                                model1.host
-
-                            nPeers =
-                                List.length (Conn.peers model1.connection)
-
-                            cpu =
-                                min (10 - nPeers) (h.cpuFill + 1)
-
-                            host =
-                                { h | cpuFill = max 0 cpu }
-                        in
-                        ( { model1 | host = host, screen = Screen.setup { setup1 | host = host } }, Cmd.none )
-
-                    else
-                        ( model1, Cmd.none )
-
-                Setup.DecOnlineCpu ->
-                    if isOnlineHost model1 && Conn.isLobby model1.connection then
-                        let
-                            h =
-                                model1.host
-
-                            host =
-                                { h | cpuFill = max 0 (h.cpuFill - 1) }
-                        in
-                        ( { model1 | host = host, screen = Screen.setup { setup1 | host = host } }, Cmd.none )
-
-                    else
-                        ( model1, Cmd.none )
-
                 _ ->
                     ( model1, Cmd.none )
 
@@ -930,25 +1048,98 @@ handleSetupMsg setupMsg model =
             else
                 beginMatch model1
 
-        Setup.RequestCreateTable ->
-            beginOnline Host model1
+        Setup.RequestEnterLobby ->
+            enterLobbyScreen model1
 
-        Setup.RequestJoinTable ->
+
+handleLobbyMsg : Lobby.Msg -> Work -> ( Work, Cmd Msg )
+handleLobbyMsg lobbyMsg model =
+    case Screen.lobby model.screen of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just lobby0 ->
             let
-                code =
-                    String.toLower (String.trim model1.onlineCode)
+                ( lobby1, cmd, intent ) =
+                    Lobby.update lobbyMsg lobby0
+
+                model1 =
+                    { model
+                        | screen = Screen.mapLobby (\_ -> lobby1) model.screen
+                        , host = lobby1.host
+                        , guest = lobby1.guest
+                        , seed = lobby1.seed
+                        , mode = Setup.Online
+                        , settings =
+                            let
+                                s =
+                                    model.settings
+                            in
+                            { s | oname = lobby1.oname, mode = "online" }
+                    }
+
+                mapped =
+                    Cmd.map LobbyMsg cmd
             in
-            if String.length code /= 4 then
-                ( { model1 | onlineStatus = "Il codice è di 4 caratteri, lo trovi sul telefono di chi ha creato il tavolo." }, Cmd.none )
+            case intent of
+                Lobby.Stay ->
+                    case lobbyMsg of
+                        Lobby.NameInput _ ->
+                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.settings) ] )
 
-            else
-                beginOnline Guest { model1 | onlineCode = code }
+                        Lobby.CreateTable ->
+                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.settings) ] )
 
-        Setup.RequestLeaveTable ->
-            leaveOnline model1
+                        Lobby.JoinTable ->
+                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.settings) ] )
 
-        Setup.RequestStartOnlineMatch ->
-            beginOnlineMatch model1
+                        _ ->
+                            ( model1, mapped )
+
+                Lobby.QuitToSetup ->
+                    ( { model1
+                        | screen = Screen.setup (setupFromWork { model1 | mode = Setup.Local })
+                        , mode = Setup.Local
+                        , host = Host.init
+                        , guest = Guest.init
+                        , paused = False
+                        , menuOpen = False
+                        , scheduleId = model1.scheduleId + 1
+                      }
+                    , mapped
+                    )
+
+                Lobby.StartOnlineMatch ->
+                    beginOnlineMatch model1
+
+
+enterLobbyScreen : Work -> ( Work, Cmd Msg )
+enterLobbyScreen model =
+    let
+        lobby =
+            Lobby.init { oname = model.settings.oname, seed = model.seed }
+
+        settings1 =
+            let
+                s =
+                    model.settings
+            in
+            { s | mode = "online" }
+    in
+    case Screen.enterLobby lobby model.screen of
+        Just screen ->
+            ( { model
+                | screen = screen
+                , mode = Setup.Online
+                , host = lobby.host
+                , guest = lobby.guest
+                , settings = settings1
+              }
+            , Ports.settingsSave (Settings.encode settings1)
+            )
+
+        Nothing ->
+            ( model, Cmd.none )
 
 
 
@@ -1282,7 +1473,7 @@ guestConfig : Work -> GuestTable.Config
 guestConfig model =
     { settings = model.settings
     , menuOpen = model.menuOpen
-    , me = Conn.me model.connection
+    , me = Conn.me (wire model).connection
     }
 
 
@@ -1410,12 +1601,12 @@ schedule sid ms =
 
 isOnlineHost : Work -> Bool
 isOnlineHost model =
-    model.mode == Setup.Online && Conn.role model.connection == Just Host
+    model.mode == Setup.Online && Conn.role (wire model).connection == Just Host
 
 
 isOnlineGuest : Work -> Bool
 isOnlineGuest model =
-    model.mode == Setup.Online && Conn.role model.connection == Just Guest
+    model.mode == Setup.Online && Conn.role (wire model).connection == Just Guest
 
 
 guestEmit : Protocol.Action -> Cmd Msg
@@ -1443,7 +1634,7 @@ setHostSeatAuto on model =
             model.host
 
         me =
-            Conn.peers model.connection
+            Conn.peers (wire model).connection
                 |> List.filter .sameTab
                 |> List.head
                 |> Maybe.map .peer
@@ -1500,98 +1691,54 @@ onlineDisplayName model =
     Conn.trimDisplayName model.settings.oname
 
 
-beginOnline : Role -> Work -> ( Work, Cmd Msg )
-beginOnline role model =
-    let
-        name =
-            onlineDisplayName model
-
-        ( code, seed1 ) =
-            case role of
-                Host ->
-                    randomCode model.seed
-
-                Guest ->
-                    ( model.onlineCode, model.seed )
-    in
-    case Conn.step (StartJoin role code name) Conn.idle of
-        Just joining ->
-            let
-                next =
-                    { model
-                        | connection = joining
-                        , onlineCode = code
-                        , onlineStatus = "Mi collego al tavolo…"
-                        , seed = seed1
-                        , settings =
-                            let
-                                s =
-                                    model.settings
-                            in
-                            { s | oname = name, mode = "online" }
-                        , host =
-                            case role of
-                                Host ->
-                                    Host.init
-
-                                Guest ->
-                                    model.host
-                        , guest = Guest.init
-                        , hostRetries =
-                            case role of
-                                Host ->
-                                    model.hostRetries
-
-                                Guest ->
-                                    0
-                    }
-            in
-            ( next
-            , Cmd.batch
-                [ Ports.peerCmd (Conn.encodeJoin role code name)
-                , Ports.settingsSave (Settings.encode next.settings)
-                ]
-            )
-
-        Nothing ->
-            ( { model | onlineStatus = "Non riesco a collegarmi, riprova." }, Cmd.none )
-
-
 leaveOnline : Work -> ( Work, Cmd Msg )
 leaveOnline model =
     let
-        afterLeave =
-            case Conn.step Leave model.connection of
-                Just left ->
-                    Conn.step Reset left |> Maybe.withDefault Conn.idle
-
-                Nothing ->
-                    Conn.step Reset model.connection |> Maybe.withDefault Conn.idle
-
         leaveCmd =
-            case Conn.role model.connection of
+            case Conn.role (wire model).connection of
                 Just Host ->
                     Cmd.batch
                         [ Ports.peerCmd Host.encodeClosedSt
                         , Task.succeed () |> Task.perform (\_ -> PeerLeaveAfterClosed)
                         ]
 
-                _ ->
+                Just Guest ->
                     Ports.peerCmd Conn.encodeLeave
+
+                Nothing ->
+                    Cmd.none
+
+        lobby =
+            Lobby.init { oname = model.settings.oname, seed = model.seed }
+
+        nextScreen =
+            if Screen.isLobby model.screen then
+                Screen.quit (setupFromWork { model | mode = Setup.Local }) model.screen
+                    |> Maybe.withDefault (Screen.setup (setupFromWork { model | mode = Setup.Local }))
+
+            else
+                Screen.enterLobby lobby model.screen
+                    |> Maybe.withDefault (Screen.setup (setupFromWork { model | mode = Setup.Local }))
     in
     ( { model
-        | connection = afterLeave
-        , onlineStatus = ""
-        , hostRetries = 0
-        , host = Host.init
+        | host = Host.init
         , guest = Guest.init
-        , screen = Screen.setup (setupFromWork model)
+        , screen = nextScreen
+        , mode =
+            if Screen.isLobby nextScreen then
+                Setup.Online
+
+            else
+                Setup.Local
         , paused = False
         , menuOpen = False
         , scheduleId = model.scheduleId + 1
-        , remoteHostId = Nothing
-        , hostGoneArmed = False
-        , hostGoneCheck = model.hostGoneCheck + 1
+        , log = []
+        , afkLeft = Nothing
+        , swapSel = Nothing
+        , winnerName = Nothing
+        , fxOverlay = Fx.emptyOverlay
+        , slapId = Nothing
       }
     , leaveCmd
     )
@@ -1599,13 +1746,14 @@ leaveOnline model =
 
 beginOnlineMatch : Work -> ( Work, Cmd Msg )
 beginOnlineMatch model =
-    if not (isOnlineHost model && Conn.isLobby model.connection) then
+    -- Lobby.update StartMatch already stepped Connection to InMatch.
+    if not (isOnlineHost model && Conn.isInMatch (wire model).connection) then
         ( model, Cmd.none )
 
     else
         let
             peers =
-                Conn.peers model.connection
+                Conn.peers (wire model).connection
 
             me =
                 peers
@@ -1626,40 +1774,34 @@ beginOnlineMatch model =
                 List.length plans
         in
         if n < 2 then
-            ( { model | onlineStatus = "Servono almeno 2 posti al tavolo." }, Cmd.none )
+            ( mapWire (\w -> { w | onlineStatus = "Servono almeno 2 posti al tavolo." }) model, Cmd.none )
 
         else
-            case Conn.step MatchStarted model.connection of
-                Nothing ->
-                    ( model, Cmd.none )
+            let
+                h =
+                    model.host
 
-                Just inMatch ->
-                    let
-                        h =
-                            model.host
-
-                        base =
-                            { model
-                                | connection = inMatch
-                                , menuOpen = False
-                                , onlineStatus = ""
-                                , host =
-                                    { h
-                                        | bindings = Host.bindingsFromPlans plans
-                                        , lastSent = 0
-                                    }
+                base =
+                    { model
+                        | menuOpen = False
+                        , host =
+                            { h
+                                | bindings = Host.bindingsFromPlans plans
+                                , lastSent = 0
                             }
+                    }
+                        |> mapWire (\w -> { w | onlineStatus = "" })
 
-                        result =
-                            HostTable.begin (hostConfig base)
-                                { plans = plans
-                                , seed = model.seed
-                                , minSeconds = model.settings.min
-                                , scheduleId = model.scheduleId
-                                , fxGen = model.fxGen
-                                }
-                    in
-                    applyHostEnter base result
+                result =
+                    HostTable.begin (hostConfig base)
+                        { plans = plans
+                        , seed = model.seed
+                        , minSeconds = model.settings.min
+                        , scheduleId = model.scheduleId
+                        , fxGen = model.fxGen
+                        }
+            in
+            applyHostEnter base result
 
 
 rematchOnline : Work -> ( Work, Cmd Msg )
@@ -1668,7 +1810,7 @@ rematchOnline model =
         ( True, Just m ) ->
             let
                 present =
-                    Conn.peers model.connection |> List.map .peer
+                    Conn.peers (wire model).connection |> List.map .peer
 
                 plans =
                     Host.rematchPlans
@@ -1818,13 +1960,17 @@ handlePeerMsg value model =
                             handleJoinFailed err model
 
                         Joined peerId ->
-                            case Conn.step (Joined peerId) model.connection of
-                                Just lobby ->
-                                    ( { model
-                                        | connection = lobby
-                                        , onlineStatus = ""
-                                        , hostRetries = 0
-                                      }
+                            case Conn.step (Joined peerId) (wire model).connection of
+                                Just lobbyConn ->
+                                    ( mapWire
+                                        (\w ->
+                                            { w
+                                                | connection = lobbyConn
+                                                , onlineStatus = ""
+                                                , hostRetries = 0
+                                            }
+                                        )
+                                        model
                                     , Task.perform (\p -> PublishPresence (toFloat (Time.posixToMillis p))) Time.now
                                     )
 
@@ -1832,25 +1978,27 @@ handlePeerMsg value model =
                                     ( model, Cmd.none )
 
                         PeersChanged list ->
-                            case Conn.step (PeersChanged list) model.connection of
+                            case Conn.step (PeersChanged list) (wire model).connection of
                                 Just next ->
-                                    syncHostWatch { model | connection = next } list
+                                    syncHostWatch (mapWire (\w -> { w | connection = next }) model) list
 
                                 Nothing ->
                                     ( model, Cmd.none )
 
                         Leave ->
                             case
-                                Conn.step Leave model.connection
+                                Conn.step Leave (wire model).connection
                                     |> Maybe.andThen (Conn.step Reset)
                             of
                                 Just idleConn ->
-                                    ( { model
-                                        | connection = idleConn
-                                        , onlineStatus = ""
-                                        , host = Host.init
-                                        , guest = Guest.init
-                                      }
+                                    ( mapWire
+                                        (\w ->
+                                            { w
+                                                | connection = idleConn
+                                                , onlineStatus = ""
+                                            }
+                                        )
+                                        { model | host = Host.init, guest = Guest.init }
                                     , Cmd.none
                                     )
 
@@ -1876,7 +2024,7 @@ handleGuestSt value model =
         Ok msg ->
             let
                 fromHost =
-                    case Conn.hostPeer model.connection of
+                    case Conn.hostPeer (wire model).connection of
                         Just hp ->
                             msg.peer == hp
 
@@ -1900,17 +2048,30 @@ handleGuestSt value model =
                     GuestTable.Applied g1 st1 effects ->
                         let
                             conn1 =
-                                if Conn.isLobby model.connection then
-                                    Conn.step MatchStarted model.connection |> Maybe.withDefault model.connection
+                                if Conn.isLobby (wire model).connection then
+                                    Conn.step MatchStarted (wire model).connection |> Maybe.withDefault (wire model).connection
 
                                 else
-                                    model.connection
+                                    (wire model).connection
+
+                            modelWire =
+                                mapWire
+                                    (\w ->
+                                        { w
+                                            | connection = conn1
+                                            , onlineStatus = ""
+                                        }
+                                    )
+                                    model
+
+                            bag =
+                                workBag modelWire
 
                             base =
-                                { model
-                                    | connection = conn1
-                                    , screen = Screen.syncGuest msg.snap (workBag model) model.screen |> Maybe.withDefault model.screen
-                                    , onlineStatus = ""
+                                { modelWire
+                                    | screen =
+                                        Screen.syncGuest msg.snap bag modelWire.screen
+                                            |> Maybe.withDefault modelWire.screen
                                 }
 
                             ( m2, cmd ) =
@@ -1922,56 +2083,58 @@ handleGuestSt value model =
 guestTableClosed : String -> Work -> ( Work, Cmd Msg )
 guestTableClosed status model =
     let
-        clearWatch m =
-            { m
-                | remoteHostId = Nothing
-                , hostGoneArmed = False
-                , hostGoneCheck = m.hostGoneCheck + 1
+        toLobby conn status_ =
+            let
+                lobby0 =
+                    Lobby.init { oname = model.settings.oname, seed = model.seed }
+
+                lobby1 =
+                    { lobby0
+                        | connection = conn
+                        , onlineStatus = status_
+                        , onlineCode = (wire model).onlineCode
+                        , hostGoneCheck = (wire model).hostGoneCheck + 1
+                        , remoteHostId = Nothing
+                        , hostGoneArmed = False
+                        , guest = Guest.init
+                    }
+
+                screen =
+                    if Screen.isLobby model.screen then
+                        Screen.mapLobby (\_ -> lobby1) model.screen
+
+                    else
+                        case Screen.enterLobby lobby1 model.screen of
+                            Just s ->
+                                s
+
+                            Nothing ->
+                                Screen.setup Setup.init
+                                    |> Screen.enterLobby lobby1
+                                    |> Maybe.withDefault (Screen.setup Setup.init)
+            in
+            { model
+                | guest = Guest.init
+                , host = Host.init
+                , screen = screen
+                , mode = Setup.Online
+                , paused = False
+                , menuOpen = False
+                , scheduleId = model.scheduleId + 1
+                , fxOverlay = Fx.emptyOverlay
             }
     in
-    case Conn.step HostDeparted model.connection of
+    case Conn.step HostDeparted (wire model).connection of
         Just gone ->
-            ( clearWatch
-                { model
-                    | connection = gone
-                    , onlineStatus = status
-                    , guest = Guest.init
-                    , screen = Screen.setup (setupFromWork model)
-                    , paused = False
-                    , menuOpen = False
-                    , scheduleId = model.scheduleId + 1
-                    , fxOverlay = Fx.emptyOverlay
-                }
-            , Cmd.none
-            )
+            ( toLobby gone status, Cmd.none )
 
         Nothing ->
-            case Conn.step SnapshotClosed model.connection of
+            case Conn.step SnapshotClosed (wire model).connection of
                 Just gone ->
-                    ( clearWatch
-                        { model
-                            | connection = gone
-                            , onlineStatus = status
-                            , guest = Guest.init
-                            , screen = Screen.setup (setupFromWork model)
-                            , paused = False
-                            , menuOpen = False
-                            , scheduleId = model.scheduleId + 1
-                            , fxOverlay = Fx.emptyOverlay
-                        }
-                    , Cmd.none
-                    )
+                    ( toLobby gone status, Cmd.none )
 
                 Nothing ->
-                    ( clearWatch
-                        { model
-                            | onlineStatus = status
-                            , guest = Guest.init
-                            , screen = Screen.setup (setupFromWork model)
-                            , menuOpen = False
-                        }
-                    , Cmd.none
-                    )
+                    ( toLobby (wire model).connection status, Cmd.none )
 
 
 handlePeersWire : Decode.Value -> Work -> ( Work, Cmd Msg )
@@ -1980,9 +2143,9 @@ handlePeersWire value model =
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
-                    case Conn.step (PeersChanged list) model.connection of
+                    case Conn.step (PeersChanged list) (wire model).connection of
                         Just next ->
-                            syncHostWatch { model | connection = next } list
+                            syncHostWatch (mapWire (\w -> { w | connection = next }) model) list
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -1991,14 +2154,14 @@ handlePeersWire value model =
                     ( model, Cmd.none )
 
         Ok delta ->
-            case Conn.step (PeersChanged delta.peers) model.connection of
+            case Conn.step (PeersChanged delta.peers) (wire model).connection of
                 Nothing ->
                     ( model, Cmd.none )
 
                 Just conn1 ->
                     let
                         base =
-                            { model | connection = conn1 }
+                            mapWire (\w -> { w | connection = conn1 }) model
                     in
                     if isOnlineHost base && Conn.isInMatch conn1 then
                         applyHostPresence delta.left delta.rejoining base
@@ -2032,20 +2195,24 @@ syncHostWatch model peers =
                     |> List.head
                     |> Maybe.map .peer
         in
-        ( { model
-            | remoteHostId = hid
-            , hostGoneArmed = False
-            , hostGoneCheck = model.hostGoneCheck + 1
-          }
+        ( mapWire
+            (\w ->
+                { w
+                    | remoteHostId = hid
+                    , hostGoneArmed = False
+                    , hostGoneCheck = w.hostGoneCheck + 1
+                }
+            )
+            model
         , Cmd.none
         )
 
-    else if model.remoteHostId /= Nothing && not model.hostGoneArmed then
+    else if (wire model).remoteHostId /= Nothing && not (wire model).hostGoneArmed then
         let
             token =
-                model.hostGoneCheck + 1
+                (wire model).hostGoneCheck + 1
         in
-        ( { model | hostGoneArmed = True, hostGoneCheck = token }
+        ( mapWire (\w -> { w | hostGoneArmed = True, hostGoneCheck = token }) model
         , Process.sleep 5000 |> Task.perform (\_ -> HostGoneCheck token)
         )
 
@@ -2260,9 +2427,9 @@ handleHostAct peer action model =
 
 handleJoinFailed : String -> Work -> ( Work, Cmd Msg )
 handleJoinFailed err model =
-    case ( Conn.role model.connection, err ) of
+    case ( Conn.role (wire model).connection, err ) of
         ( Just Host, "taken" ) ->
-            if model.hostRetries < 3 then
+            if (wire model).hostRetries < 3 then
                 let
                     ( code, seed1 ) =
                         randomCode model.seed
@@ -2271,15 +2438,18 @@ handleJoinFailed err model =
                         onlineDisplayName model
 
                     next =
-                        { model
-                            | seed = seed1
-                            , onlineCode = code
-                            , hostRetries = model.hostRetries + 1
-                            , onlineStatus = "Mi collego al tavolo…"
-                            , connection =
-                                Conn.step (StartJoin Host code name) Conn.idle
-                                    |> Maybe.withDefault model.connection
-                        }
+                        mapWire
+                            (\w ->
+                                { w
+                                    | onlineCode = code
+                                    , hostRetries = w.hostRetries + 1
+                                    , onlineStatus = "Mi collego al tavolo…"
+                                    , connection =
+                                        Conn.step (StartJoin Host code name) Conn.idle
+                                            |> Maybe.withDefault w.connection
+                                }
+                            )
+                            { model | seed = seed1 }
                 in
                 ( next, Ports.peerCmd (Conn.encodeJoin Host code name) )
 
@@ -2298,11 +2468,15 @@ handleJoinFailed err model =
 
 resetJoin : Work -> String -> ( Work, Cmd Msg )
 resetJoin model status =
-    ( { model
-        | connection = Conn.idle
-        , onlineStatus = status
-        , hostRetries = 0
-      }
+    ( mapWire
+        (\w ->
+            { w
+                | connection = Conn.idle
+                , onlineStatus = status
+                , hostRetries = 0
+            }
+        )
+        model
     , Cmd.none
     )
 
@@ -2414,6 +2588,12 @@ subscriptionsWork model =
         [ Ports.peerSub PeerMsg
         , Ports.mediaSub (\_ -> MediaIgnored)
         , Ports.settingsLoaded SettingsLoaded
+        , case Screen.lobby model.screen of
+            Just lobby ->
+                Sub.map LobbyMsg (Lobby.subscriptions lobby)
+
+            Nothing ->
+                Sub.none
         , if Screen.isTable model.screen || model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
             Browser.Events.onAnimationFrameDelta Clock
 
@@ -2513,10 +2693,10 @@ guestTableState model snap =
         , winnerName = model.winnerName
         }
     , conn =
-        { me = Conn.me model.connection
-        , code = Conn.code model.connection
-        , peersN = List.length (Conn.peers model.connection)
-        , onlineCode = model.onlineCode
+        { me = Conn.me (wire model).connection
+        , code = Conn.code (wire model).connection
+        , peersN = List.length (Conn.peers (wire model).connection)
+        , onlineCode = (wire model).onlineCode
         }
     }
 
@@ -2625,7 +2805,12 @@ viewWork model =
         Setup.view SetupMsg (setupFromWork model)
 
     else if Screen.isLobby model.screen then
-        Setup.view SetupMsg (setupFromWork model)
+        case Screen.lobby model.screen of
+            Just lobby ->
+                Lobby.view LobbyMsg lobby
+
+            Nothing ->
+                text ""
 
     else if Screen.isTable model.screen then
         if isOnlineGuest model then
@@ -2634,7 +2819,7 @@ viewWork model =
                     GuestTableView.view guestTableConfig (guestTableState model snap)
 
                 Nothing ->
-                    Setup.view SetupMsg (setupFromWork model)
+                    text ""
 
         else
             case Screen.match model.screen of

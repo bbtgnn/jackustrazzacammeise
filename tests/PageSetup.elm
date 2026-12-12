@@ -42,16 +42,16 @@ tests =
                             (after.settings.players |> List.head |> Maybe.map .name)
                     ]
                     ()
-        , test "SetMode Online flips mode and settings.mode without intent" <|
+        , test "SetMode Online requests enter Lobby without flipping Setup mode" <|
             \_ ->
                 let
                     ( after, intent ) =
                         Setup.update (SetMode Setup.Online) Setup.init
                 in
                 Expect.all
-                    [ \_ -> Expect.equal NoIntent intent
-                    , \_ -> Expect.equal Setup.Online after.mode
-                    , \_ -> Expect.equal "online" after.settings.mode
+                    [ \_ -> Expect.equal RequestEnterLobby intent
+                    , \_ -> Expect.equal Setup.Local after.mode
+                    , \_ -> Expect.equal Setup.init after
                     ]
                     ()
         , test "SetSound changes settings.sound only" <|
@@ -63,7 +63,6 @@ tests =
                 Expect.all
                     [ \_ -> Expect.equal NoIntent intent
                     , \_ -> Expect.equal False after.settings.sound
-                    , \_ -> Expect.equal Setup.init.onlineCode after.onlineCode
                     ]
                     ()
         , test "StartMatch returns RequestStartLocal without mutating model" <|
@@ -80,14 +79,6 @@ tests =
                     , \_ -> Expect.equal before after
                     ]
                     ()
-        , test "CreateTable returns RequestCreateTable" <|
-            \_ ->
-                Expect.equal RequestCreateTable
-                    (Setup.update CreateTable Setup.init |> Tuple.second)
-        , test "JoinTable returns RequestJoinTable" <|
-            \_ ->
-                Expect.equal RequestJoinTable
-                    (Setup.update JoinTable Setup.init |> Tuple.second)
         , test "ToggleCpu flips cpu flag on indexed player" <|
             \_ ->
                 let
@@ -114,17 +105,6 @@ tests =
                 Expect.all
                     [ \_ -> Expect.equal NoIntent intent
                     , \_ -> Expect.equal (not wasCpu) nowCpu
-                    ]
-                    ()
-        , test "OnlineCodeInput lowercases and truncates to 4" <|
-            \_ ->
-                let
-                    ( after, intent ) =
-                        Setup.update (OnlineCodeInput "AbCdEf") Setup.init
-                in
-                Expect.all
-                    [ \_ -> Expect.equal NoIntent intent
-                    , \_ -> Expect.equal "abcd" after.onlineCode
                     ]
                     ()
         ]

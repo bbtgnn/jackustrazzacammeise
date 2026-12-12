@@ -7,6 +7,7 @@ Extends former App FSM tests with Lobby + Setup payload.
 import Domain.Match as Match
 import Expect
 import Online.Protocol as Protocol exposing (Snapshot)
+import Page.Lobby as Lobby
 import Page.Setup as Setup
 import Screen exposing (Event(..), TablePlay(..))
 import Test exposing (Test, describe, test)
@@ -73,17 +74,11 @@ sampleBag =
 
 sampleLobby : Screen.LobbyModel
 sampleLobby =
-    { mode = Setup.Online
-    , connection = sampleBag.connection
-    , onlineCode = "abcd"
-    , onlineStatus = ""
-    , hostRetries = 0
-    , host = sampleBag.host
-    , guest = sampleBag.guest
-    , remoteHostId = Nothing
-    , hostGoneArmed = False
-    , hostGoneCheck = 0
-    }
+    let
+        l =
+            Lobby.init { oname = "Host", seed = 1 }
+    in
+    { l | onlineCode = "abcd" }
 
 
 tableLocal : Screen.TableModel
@@ -165,6 +160,40 @@ tests =
 
                     Nothing ->
                         Expect.fail "Lobby → Table Host should succeed"
+        , test "legal Table leave → Lobby returns session payload" <|
+            \_ ->
+                case
+                    Screen.setup sampleSetup
+                        |> Screen.step (EnterLobby sampleLobby)
+                        |> Maybe.andThen (Screen.enterHost sampleMatch sampleBag)
+                        |> Maybe.andThen (Screen.enterLobby sampleLobby)
+                of
+                    Just screen ->
+                        Expect.all
+                            [ \_ -> Expect.equal True (Screen.isLobby screen)
+                            , \_ -> Expect.equal (Just sampleLobby) (Screen.lobby screen)
+                            ]
+                            ()
+
+                    Nothing ->
+                        Expect.fail "Table → Lobby should succeed"
+        , test "legal Over host-gone → Lobby returns session payload" <|
+            \_ ->
+                case
+                    Screen.setup sampleSetup
+                        |> Screen.enterGuest sampleSnap sampleBag
+                        |> Maybe.andThen (Screen.step Finish)
+                        |> Maybe.andThen (Screen.enterLobby sampleLobby)
+                of
+                    Just screen ->
+                        Expect.all
+                            [ \_ -> Expect.equal True (Screen.isLobby screen)
+                            , \_ -> Expect.equal (Just sampleLobby) (Screen.lobby screen)
+                            ]
+                            ()
+
+                    Nothing ->
+                        Expect.fail "Over → Lobby should succeed"
         , test "legal Setup → Table Guest keeps Snapshot present" <|
             \_ ->
                 case Screen.enterGuest sampleSnap sampleBag (Screen.setup sampleSetup) of

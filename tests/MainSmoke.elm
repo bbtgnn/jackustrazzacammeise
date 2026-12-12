@@ -54,4 +54,21 @@ tests =
                                 Expect.fail "local Table should carry a Match"
                     ]
                     ()
+        , test "SetupMsg SetMode Online moves Setup → Lobby with lobby chrome" <|
+            \_ ->
+                let
+                    ( model0, _ ) =
+                        Main.init { reducedMotion = False }
+
+                    ( model1, _ ) =
+                        Main.update (Main.SetupMsg (Setup.SetMode Setup.Online)) model0
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (Screen.isLobby model1.screen)
+                    , \_ ->
+                        Main.view model1
+                            |> Query.fromHtml
+                            |> Query.has [ Selector.id "create", Selector.text "Crea un tavolo" ]
+                    ]
+                    ()
         ]

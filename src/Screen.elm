@@ -52,6 +52,7 @@ import Online.Connection as Conn exposing (Connection)
 import Online.Guest as Guest
 import Online.Host as Host
 import Online.Protocol as Protocol exposing (Snapshot)
+import Page.Lobby as Lobby
 import Page.Setup as Setup
 import StateMachine exposing (Allowed, State(..), untag)
 
@@ -91,20 +92,8 @@ type alias PlayBag =
     }
 
 
-{-| Transitional lobby payload — online session fields for item 02 to replace.
--}
 type alias LobbyModel =
-    { mode : Setup.Mode
-    , connection : Connection
-    , onlineCode : String
-    , onlineStatus : String
-    , hostRetries : Int
-    , host : Host.HostState
-    , guest : Guest.GuestState
-    , remoteHostId : Maybe String
-    , hostGoneArmed : Bool
-    , hostGoneCheck : Int
-    }
+    Lobby.Model
 
 
 type alias TableModel =
@@ -122,8 +111,8 @@ type alias OverModel =
 type Screen
     = Setup (State { lobby : Allowed, table : Allowed } Setup.Model)
     | Lobby (State { setup : Allowed, table : Allowed } LobbyModel)
-    | Table (State { over : Allowed, setup : Allowed } TableModel)
-    | Over (State { setup : Allowed, table : Allowed } OverModel)
+    | Table (State { over : Allowed, setup : Allowed, lobby : Allowed } TableModel)
+    | Over (State { setup : Allowed, table : Allowed, lobby : Allowed } OverModel)
 
 
 type Event
@@ -199,8 +188,14 @@ step event screen =
         ( Table _, UpdateTable table_ ) ->
             Just (Table (State table_))
 
+        ( Table _, EnterLobby lobby_ ) ->
+            Just (Lobby (State lobby_))
+
         ( Over _, UpdateOver over_ ) ->
             Just (Over (State over_))
+
+        ( Over _, EnterLobby lobby_ ) ->
+            Just (Lobby (State lobby_))
 
         ( Table s, Finish ) ->
             let
