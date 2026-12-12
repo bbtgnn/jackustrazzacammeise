@@ -16,6 +16,7 @@ import Json.Decode as Decode
 import Local.Fx as Fx
 import Local.Session as Session
 import Local.Settings as Settings exposing (Settings, Speed(..))
+import Local.Table as Table
 import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
 import Online.Guest as Guest
@@ -246,7 +247,20 @@ update msg model =
                     else
                         Cmd.none
             in
-            if App.isTable model.app && auto then
+            if App.isLocalPlay model.app && auto then
+                case App.match model.app of
+                    Just m ->
+                        let
+                            ( m2, cmd ) =
+                                applyLocal next
+                                    (Table.update Table.AutoKick (localConfig next) m (localState next))
+                        in
+                        ( m2, Cmd.batch [ save, guestAct, cmd ] )
+
+                    Nothing ->
+                        ( next, Cmd.batch [ save, guestAct ] )
+
+            else if App.isTable model.app && auto then
                 case App.match model.app of
                     Just m ->
                         let
@@ -296,6 +310,15 @@ update msg model =
             if isOnlineGuest model then
                 guestHumanTap model
 
+            else if App.isLocalPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyLocal model
+                            (Table.update Table.HumanTap (localConfig model) m (localState model))
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
             else
                 case App.match model.app of
                     Just m ->
@@ -312,12 +335,30 @@ update msg model =
             if sid /= model.scheduleId then
                 ( model, Cmd.none )
 
+            else if App.isLocalPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyLocal model
+                            (Table.update (Table.Scheduled sid) (localConfig model) m (localState model))
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
             else
                 runSchedule model
 
         Clock dt ->
             if isOnlineGuest model then
                 ( { model | guest = Guest.tickDisplayTl (dt / 1000) model.guest }, Cmd.none )
+
+            else if App.isLocalPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyLocal model
+                            (Table.update (Table.Clock dt) (localConfig model) m (localState model))
+
+                    Nothing ->
+                        ( model, Cmd.none )
 
             else
                 tickClock dt model
@@ -388,6 +429,16 @@ update msg model =
             if isOnlineGuest model then
                 ( { model | menuOpen = False }, guestEmit Protocol.Resume )
 
+            else if App.isLocalPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyLocal { model | menuOpen = False }
+                            (Table.update (Table.Resume False) (localConfig { model | menuOpen = False }) m (localState model))
+                            |> withFocus Ui.pauseFocusRestore
+
+                    Nothing ->
+                        ( { model | menuOpen = False }, Cmd.none )
+
             else
                 resumePlay False model
                     |> withFocus Ui.pauseFocusRestore
@@ -416,12 +467,18 @@ update msg model =
             if isOnlineGuest model then
                 ( model, guestEmit (Protocol.Pick idx) )
 
+            else if App.isLocalPlay model.app then
+                localAnswer (PickFromTarget idx) model
+
             else
                 applyAnswer (PickFromTarget idx) model
 
         PlayDrawnCard idx ->
             if isOnlineGuest model then
                 ( model, guestEmit (Protocol.Reg idx) )
+
+            else if App.isLocalPlay model.app then
+                localAnswer (PlayDrawn idx) model
 
             else
                 applyAnswer (PlayDrawn idx) model
@@ -448,12 +505,18 @@ update msg model =
                         if a == j then
                             ( { model | swapSel = Nothing }, Cmd.none )
 
+                        else if App.isLocalPlay model.app then
+                            localAnswer (SwapSeats a j) { model | swapSel = Nothing }
+
                         else
                             applyAnswer (SwapSeats a j) { model | swapSel = Nothing }
 
         SwapFinish ->
             if isOnlineGuest model then
                 ( { model | swapSel = Nothing }, guestEmit Protocol.Done )
+
+            else if App.isLocalPlay model.app then
+                localAnswer Done { model | swapSel = Nothing }
 
             else
                 applyAnswer Done { model | swapSel = Nothing }
@@ -549,7 +612,20 @@ update msg model =
             ( model, Cmd.none )
 
         FxClear gen ->
-            if gen /= model.fxGen then
+            if App.isLocalPlay model.app then
+                case App.match model.app of
+                    Just m ->
+                        applyLocal model
+                            (Table.update (Table.ClearFx gen) (localConfig model) m (localState model))
+
+                    Nothing ->
+                        if gen /= model.fxGen then
+                            ( model, Cmd.none )
+
+                        else
+                            ( { model | fxOverlay = Fx.emptyOverlay }, Cmd.none )
+
+            else if gen /= model.fxGen then
                 ( model, Cmd.none )
 
             else
@@ -570,84 +646,152 @@ update msg model =
 beginMatch : Model -> ( Model, Cmd Msg )
 beginMatch model =
     let
-        players =
-            model.settings.players
-
-        n =
-            List.length players
-
-        seed1 =
-            modBy 2147483647 (model.seed * 1103515245 + 12345)
-
-        deck =
-            Session.shuffleDeck seed1 Match.buildDeck
-
-        dealer =
-            modBy n seed1
-
-        names =
-            List.indexedMap
-                (\i p ->
-                    let
-                        trimmed =
-                            String.trim p.name
-                    in
-                    if trimmed == "" then
-                        "Giocatore " ++ String.fromInt (i + 1)
-
-                    else
-                        trimmed
-                )
-                players
-
-        m0 =
-            Session.startMatch
-                { names = names
-                , cpus = List.map .cpu players
-                , dealer = dealer
-                , deck = deck
-                , minSeconds = model.settings.min
-                }
-
-        dealerName =
-            Session.seatName m0 dealer
-
-        nextName =
-            Session.seatName m0 (Match.nextSeat m0)
-
-        centerN =
-            List.length (Match.center m0)
-
-        logs =
-            ([ "Mazziere: " ++ dealerName ++ ". Comincia " ++ nextName ++ "." ]
-                ++ (if centerN > 0 then
-                        [ String.fromInt centerN ++ " carte avanzate vanno al centro." ]
-
-                    else
-                        []
-                   )
-            )
-                |> List.reverse
-
-        sid =
-            model.scheduleId + 1
+        ( m0, st, effects ) =
+            Table.begin (localConfig model)
     in
-    ( { model
-        | app = App.enterLocal m0 model.app |> Maybe.withDefault model.app
-        , log = logs
-        , paused = False
-        , menuOpen = False
-        , tLeft = toFloat (Match.timerSet m0)
-        , scheduleId = sid
-        , afkLeft = Nothing
-        , swapSel = Nothing
-        , winnerName = Nothing
-        , seed = seed1
-        , fxOverlay = Fx.emptyOverlay
-        , slapId = Nothing
-      }
-    , schedule sid 900
-    )
+    applyLocalEnter { model | menuOpen = False } ( m0, st, effects )
+
+
+localConfig : Model -> Table.Config
+localConfig model =
+    { settings = model.settings
+    , menuOpen = model.menuOpen
+    , seed = model.seed
+    , scheduleId = model.scheduleId
+    , fxGen = model.fxGen
+    , autoForSeat = \i -> seatIsAuto model i
+    }
+
+
+localState : Model -> Table.State
+localState model =
+    { paused = model.paused
+    , tLeft = model.tLeft
+    , scheduleId = model.scheduleId
+    , afkLeft = model.afkLeft
+    , winnerName = model.winnerName
+    , fxOverlay = model.fxOverlay
+    , fxGen = model.fxGen
+    , slapId = model.slapId
+    , log = model.log
+    , swapSel = model.swapSel
+    , seed = model.seed
+    }
+
+
+localAnswer : Answer -> Model -> ( Model, Cmd Msg )
+localAnswer ans model =
+    case App.match model.app of
+        Just m ->
+            applyLocal model
+                (Table.update (Table.Answer ans) (localConfig model) m (localState model))
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+applyLocalEnter : Model -> ( Match.Match, Table.State, List Table.Effect ) -> ( Model, Cmd Msg )
+applyLocalEnter model ( m, st, effects ) =
+    applyLocalWith
+        (\app -> App.enterLocal m app |> Maybe.withDefault app)
+        model
+        ( m, st, effects )
+
+
+applyLocal : Model -> ( Match.Match, Table.State, List Table.Effect ) -> ( Model, Cmd Msg )
+applyLocal model ( m, st, effects ) =
+    applyLocalWith
+        (\app -> App.syncMatch m app |> Maybe.withDefault (App.putMatch m app))
+        model
+        ( m, st, effects )
+
+
+applyLocalWith :
+    (App.App -> App.App)
+    -> Model
+    -> ( Match.Match, Table.State, List Table.Effect )
+    -> ( Model, Cmd Msg )
+applyLocalWith putApp model ( m, st, effects ) =
+    let
+        prevPrompt =
+            App.match model.app
+                |> Maybe.andThen Match.prompt
+
+        promptAppeared =
+            prevPrompt == Nothing && Match.prompt m /= Nothing
+
+        over =
+            Match.isOver m
+
+        overlay =
+            st.fxOverlay
+
+        motion =
+            model.motion
+                |> (\ms ->
+                        if overlay.toast /= Nothing && overlay.toast /= model.fxOverlay.toast then
+                            animateToast ms
+
+                        else
+                            ms
+                   )
+                |> (\ms ->
+                        if overlay.shout /= Nothing && overlay.shout /= model.fxOverlay.shout then
+                            animateShout ms
+
+                        else
+                            ms
+                   )
+                |> (\ms ->
+                        if promptAppeared || (over && not (App.isOver model.app)) then
+                            animateModal ms
+
+                        else
+                            ms
+                   )
+
+        next =
+            { model
+                | app = putApp model.app
+                , paused = st.paused
+                , tLeft = st.tLeft
+                , scheduleId = st.scheduleId
+                , afkLeft = st.afkLeft
+                , winnerName = st.winnerName
+                , fxOverlay = st.fxOverlay
+                , fxGen = st.fxGen
+                , slapId = st.slapId
+                , log = st.log
+                , swapSel = st.swapSel
+                , seed = st.seed
+                , motion = motion
+            }
+    in
+    ( next, mapLocalEffects effects )
+
+
+mapLocalEffects : List Table.Effect -> Cmd Msg
+mapLocalEffects effects =
+    effects
+        |> List.map
+            (\e ->
+                case e of
+                    Table.Schedule sid ms ->
+                        schedule sid ms
+
+                    Table.Media vals ->
+                        vals
+                            |> List.map Ports.mediaCmd
+                            |> Cmd.batch
+
+                    Table.Focus id ->
+                        focusId id
+
+                    Table.SleepClearFx gen ms ->
+                        Process.sleep (toFloat ms)
+                            |> Task.perform (\_ -> FxClear gen)
+            )
+        |> Cmd.batch
 
 
 runSchedule : Model -> ( Model, Cmd Msg )
