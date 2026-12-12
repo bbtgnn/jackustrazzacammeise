@@ -45,10 +45,10 @@ beginTests =
                     , \_ -> Expect.equal Overlay.emptyOverlay p.fxOverlay
                     , \_ -> Expect.equal (toFloat (Match.timerSet p.match)) p.tLeft
                     , \_ -> Expect.equal (baseDeal.scheduleId + 1) p.scheduleId
-                    , \_ -> Expect.equal 0 model.seq
-                    , \_ -> Expect.equal 0 model.waitSeq
-                    , \_ -> Expect.equal [] model.fxq
-                    , \_ -> Expect.equal True (String.startsWith "e" model.episode)
+                    , \_ -> Expect.equal 0 model.host.seq
+                    , \_ -> Expect.equal 0 model.host.waitSeq
+                    , \_ -> Expect.equal [] model.host.fxq
+                    , \_ -> Expect.equal True (String.startsWith "e" model.host.episode)
                     , \_ ->
                         Expect.equal
                             [ HostTable.Pace (Pacing.Schedule (baseDeal.scheduleId + 1) 900)
@@ -100,7 +100,13 @@ scheduleTests =
                 let
                     model0 =
                         playing humanOnTurn 2
-                            |> (\m -> { m | seq = 5 })
+                            |> (\m ->
+                                    let
+                                        h =
+                                            m.host
+                                    in
+                                    { m | host = { h | seq = 5 } }
+                               )
 
                     ( model1, effects ) =
                         HostTable.step (HostTable.Scheduled 2) baseConfig model0
@@ -108,7 +114,7 @@ scheduleTests =
                 Expect.all
                     [ \_ -> Expect.equal True (Match.isWaiting model1.pacing.match)
                     , \_ -> Expect.equal (Just (toFloat Match.afkMs)) model1.pacing.afkLeft
-                    , \_ -> Expect.equal 6 model1.waitSeq
+                    , \_ -> Expect.equal 6 model1.host.waitSeq
                     , \_ -> Expect.equal [ HostTable.Broadcast ] effects
                     ]
                     ()
@@ -177,7 +183,7 @@ fxBroadcastTests =
                 Expect.all
                     [ \_ -> Expect.equal True hasMedia
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
-                    , \_ -> Expect.equal False (List.isEmpty model1.fxq)
+                    , \_ -> Expect.equal False (List.isEmpty model1.host.fxq)
                     , \_ -> Expect.equal 2 model1.pacing.scheduleId
                     ]
                     ()
@@ -255,14 +261,20 @@ answerResumeTests =
                     model0 =
                         setPacing (\p -> { p | paused = True })
                             (playing humanOnTurn 11)
-                            |> (\m -> { m | pauseSeat = 0 })
+                            |> (\m ->
+                                    let
+                                        h =
+                                            m.host
+                                    in
+                                    { m | host = { h | pauseSeat = 0 } }
+                               )
 
                     ( model1, effects ) =
                         HostTable.step (HostTable.Resume False) baseConfig model0
                 in
                 Expect.all
                     [ \_ -> Expect.equal False model1.pacing.paused
-                    , \_ -> Expect.equal -1 model1.pauseSeat
+                    , \_ -> Expect.equal -1 model1.host.pauseSeat
                     , \_ -> Expect.equal 12 model1.pacing.scheduleId
                     , \_ ->
                         Expect.equal
@@ -278,7 +290,7 @@ answerResumeTests =
                 in
                 Expect.all
                     [ \_ -> Expect.equal True model1.pacing.paused
-                    , \_ -> Expect.equal 1 model1.pauseSeat
+                    , \_ -> Expect.equal 1 model1.host.pauseSeat
                     , \_ -> Expect.equal (Just (toFloat Match.afkMs)) model1.pacing.afkLeft
                     , \_ -> Expect.equal [ HostTable.Broadcast ] effects
                     ]
@@ -368,7 +380,12 @@ playing m sid =
                 | scheduleId = sid
                 , tLeft = toFloat (Match.timerSet m)
             }
-        , bindings = baseBindings
+        , host =
+            let
+                h =
+                    model.host
+            in
+            { h | bindings = baseBindings }
     }
 
 

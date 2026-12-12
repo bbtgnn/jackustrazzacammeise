@@ -101,8 +101,8 @@ fromHost host =
         , fxOverlay = host.pacing.fxOverlay
         , rematch =
             { presence = host.presence
-            , bindings = host.bindings
-            , cpuFill = host.cpuFill
+            , bindings = host.host.bindings
+            , cpuFill = host.host.cpuFill
             , scheduleId = host.pacing.scheduleId
             , fxGen = host.pacing.fxGen
             }
@@ -146,8 +146,12 @@ hydrateHost result =
                 , scheduleId = seed.scheduleId
                 , fxGen = seed.fxGen
             }
-        , bindings = seed.bindings
-        , cpuFill = seed.cpuFill
+        , host =
+            let
+                h =
+                    base.host
+            in
+            { h | bindings = seed.bindings, cpuFill = seed.cpuFill }
     }
 
 

@@ -6,17 +6,15 @@ module App.HostLink exposing
     , rematch
     )
 
-{-| Host-authoritative online I/O: begin/rematch/leave, peer acts, presence, heartbeat.
-Peer/leave policy lives in `Online.Presence`.
+{-| Host-authoritative online I/O: begin/rematch/leave, peer wire decode, presence, heartbeat.
+Act / presence-delta Commit live in `Page.Table.Host`; peer/leave policy in `Online.Presence`.
 -}
 
-import Copy
 import Domain.Match as Match
 import Json.Decode as Decode
 import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.HostRules as Host
 import Online.Presence as OnlinePresence
-import Online.Protocol as Protocol
 import Page.Lobby as Lobby
 import Page.Table.Host as HostTable
 import Ports
@@ -96,7 +94,7 @@ rematch cfg settings seed host0 =
         plans =
             Host.rematchPlans
                 (List.map .name (Match.seats host0.pacing.match))
-                host0.bindings
+                host0.host.bindings
                 (Match.seats host0.pacing.match)
                 present
 
@@ -113,7 +111,7 @@ rematch cfg settings seed host0 =
                 }
                 host0.presence
                 bindings
-                host0.cpuFill
+                host0.host.cpuFill
                 host0
     in
     HostTable.effectsToCmd cfg host1 effects
@@ -133,7 +131,7 @@ heartbeat cfg nowMs host0 =
     if Conn.role host0.presence.connection /= Just Host then
         Nothing
 
-    else if host0.lastSent == 0 || nowMs - host0.lastSent > 900 then
+    else if host0.host.lastSent == 0 || nowMs - host0.host.lastSent > 900 then
         Just (HostTable.effectsToCmd cfg host0 [ HostTable.Broadcast ])
 
     else
@@ -150,7 +148,7 @@ handlePeer cfg settings value host0 =
         Ok "act" ->
             case Decode.decodeValue Host.decodeActMsg value of
                 Ok msg ->
-                    handleAct cfg msg.peer msg.action host0
+                    HostTable.applyAct cfg msg.peer msg.action host0
 
                 Err _ ->
                     ( host0, Cmd.none )
@@ -251,7 +249,7 @@ applyPeerOut cfg maybeDelta host0 out =
                 Just delta ->
                     let
                         ( h2, cmd ) =
-                            applyPresence cfg delta.left delta.rejoining host1
+                            HostTable.applyPresence cfg delta.left delta.rejoining host1
                     in
                     ( h2, Cmd.batch [ out.cmd, cmd ] )
 
@@ -266,182 +264,6 @@ applyPeerOut cfg maybeDelta host0 out =
 
         OnlinePresence.ReturnToLobby _ ->
             ( host1, out.cmd )
-
-
-handleAct : HostTable.Config -> String -> Protocol.Action -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
-handleAct cfg peer action host0 =
-    case Host.seatForPeer peer host0.bindings host0.pacing.match of
-        Nothing ->
-            ( host0, Cmd.none )
-
-        Just seat ->
-            let
-                intent =
-                    Host.interpretAct action
-                        { seat = seat
-                        , waiting = Match.isWaiting host0.pacing.match
-                        , next = Match.nextSeat host0.pacing.match
-                        , waitSeq = host0.waitSeq
-                        , promptSeat = Match.promptSeat host0.pacing.match
-                        }
-            in
-            case intent of
-                Host.Ignore ->
-                    ( host0, Cmd.none )
-
-                Host.DoTap ->
-                    if host0.pacing.paused || host0.pacing.menuOpen || Match.isOver host0.pacing.match then
-                        ( host0, Cmd.none )
-
-                    else
-                        HostTable.update HostTable.HumanTap cfg host0
-
-                Host.DoAnswer ans ->
-                    HostTable.update (HostTable.Answer ans) cfg host0
-
-                Host.DoPause ->
-                    if host0.pacing.paused || Match.isOver host0.pacing.match || host0.pacing.menuOpen then
-                        ( host0, Cmd.none )
-
-                    else
-                        HostTable.update (HostTable.PauseMenu { pauseSeat = seat }) cfg host0
-
-                Host.DoResume ->
-                    if host0.pacing.paused && host0.pauseSeat == seat then
-                        HostTable.update (HostTable.Resume False) cfg host0
-
-                    else
-                        ( host0, Cmd.none )
-
-                Host.DoAuto on ->
-                    let
-                        bindings1 =
-                            List.indexedMap
-                                (\i b ->
-                                    if i == seat then
-                                        { b | auto = on }
-
-                                    else
-                                        b
-                                )
-                                host0.bindings
-
-                        nm =
-                            Copy.seatName host0.pacing.match seat
-
-                        pacing0 =
-                            host0.pacing
-
-                        logged =
-                            { host0
-                                | bindings = bindings1
-                                , pacing =
-                                    { pacing0
-                                        | log =
-                                            Copy.pushLog
-                                                (if on then
-                                                    nm ++ ": autoplay attivo."
-
-                                                 else
-                                                    nm ++ ": autoplay spento."
-                                                )
-                                                pacing0.log
-                                    }
-                            }
-                    in
-                    if on then
-                        case HostTable.step HostTable.AutoKick cfg logged of
-                            ( _, [] ) ->
-                                HostTable.effectsToCmd cfg logged [ HostTable.Broadcast ]
-
-                            ( host1, effects ) ->
-                                HostTable.effectsToCmd cfg host1 effects
-
-                    else
-                        HostTable.effectsToCmd cfg logged [ HostTable.Broadcast ]
-
-
-applyPresence : HostTable.Config -> List String -> List { peer : String, name : String, sameTab : Bool } -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
-applyPresence cfg left rejoining host0 =
-    let
-        afterLeft =
-            List.foldl
-                (\peerId acc ->
-                    case Host.seatLeft peerId acc.bindings acc.match of
-                        Nothing ->
-                            acc
-
-                        Just out ->
-                            { bindings = out.bindings
-                            , match = out.match
-                            , logs = Copy.pushLog out.log acc.logs
-                            , needResolve = acc.needResolve || out.resolvePrompt
-                            , needClear = acc.needClear || out.clearWait
-                            }
-                )
-                { bindings = host0.bindings
-                , match = host0.pacing.match
-                , logs = host0.pacing.log
-                , needResolve = False
-                , needClear = False
-                }
-                left
-
-        afterBack =
-            List.foldl
-                (\info ( bindings, match, logs ) ->
-                    case Host.seatBack info bindings match of
-                        Nothing ->
-                            ( bindings, match, logs )
-
-                        Just out ->
-                            let
-                                nm =
-                                    Copy.seatName out.match out.seat
-                            in
-                            ( out.bindings, out.match, Copy.pushLog (nm ++ " è tornato al tavolo.") logs )
-                )
-                ( afterLeft.bindings, afterLeft.match, afterLeft.logs )
-                rejoining
-
-        ( b2, m2, logs2 ) =
-            afterBack
-
-        m3 =
-            if afterLeft.needResolve then
-                Match.autoResolve m2
-
-            else
-                m2
-
-        m4 =
-            if afterLeft.needClear then
-                { m3 | waiting = False }
-
-            else
-                m3
-
-        pacing0 =
-            host0.pacing
-
-        host1 =
-            { host0
-                | bindings = b2
-                , pacing = { pacing0 | match = m2, log = logs2 }
-            }
-
-        reschedule =
-            afterLeft.needResolve || afterLeft.needClear
-    in
-    if b2 /= host0.bindings || m4 /= host0.pacing.match then
-        let
-            ( host2, effects ) =
-                HostTable.step (HostTable.Commit m4 reschedule) cfg host1
-        in
-        HostTable.effectsToCmd cfg host2 effects
-
-    else
-        ( host1, Cmd.none )
 
 
 

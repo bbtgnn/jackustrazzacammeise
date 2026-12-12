@@ -65,7 +65,7 @@ seatIsAuto : Root -> Int -> Bool
 seatIsAuto model i =
     case Screen.host model.screen of
         Just h ->
-            h.bindings
+            h.host.bindings
                 |> List.drop i
                 |> List.head
                 |> Maybe.map .auto
@@ -521,6 +521,13 @@ setHostSeatAuto on model =
                                 Nothing ->
                                     b
                         )
-                        h.bindings
+                        h.host.bindings
+
+                host1 =
+                    let
+                        hs =
+                            h.host
+                    in
+                    { hs | bindings = bindings1 }
             in
-            { model | screen = Screen.putHost { h | bindings = bindings1 } model.screen }
+            { model | screen = Screen.putHost { h | host = host1 } model.screen }

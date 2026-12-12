@@ -5,6 +5,8 @@ module Page.Table.Host exposing
     , Model
     , Msg(..)
     , ViewConfig
+    , applyAct
+    , applyPresence
     , begin
     , effectsToCmd
     , emptyModel
@@ -16,8 +18,9 @@ module Page.Table.Host exposing
     , withMatch
     )
 
-{-| Host Table page TEA: nested Pacing + host chrome + protocol + online session.
+{-| Host Table page TEA: nested Pacing + HostState + protocol + online session.
 Pure play loop is `begin`/`rematch`/`step` + Effect (test seam); `update` maps Effect → Cmd (incl. Broadcast).
+Act / presence-delta Commit live here so App.HostLink only decodes wire.
 -}
 
 import Anim.Engine.Transition as Transition
@@ -47,14 +50,7 @@ import Ui.Dialog as Dialog
 type alias Model =
     { pacing : Pacing.State
     , seed : Int
-    , waitSeq : Int
-    , fxq : List Protocol.FxEvent
-    , pauseSeat : Int
-    , episode : String
-    , seq : Int
-    , bindings : List Host.Binding
-    , cpuFill : Int
-    , lastSent : Float
+    , host : Host.HostState
     , presence : OnlinePresence.Presence
     }
 
@@ -122,14 +118,7 @@ withMatch : Match -> Model
 withMatch m =
     { pacing = Pacing.fromMatch m
     , seed = 1
-    , waitSeq = 0
-    , fxq = []
-    , pauseSeat = -1
-    , episode = ""
-    , seq = 0
-    , bindings = []
-    , cpuFill = 0
-    , lastSent = 0
+    , host = Host.init
     , presence = OnlinePresence.idle
     }
 
@@ -213,17 +202,21 @@ dealMatch deal presence bindings cpuFill =
                 , log = logs
             }
 
+        host =
+            { bindings = bindings
+            , cpuFill = cpuFill
+            , episode = episode
+            , seq = 0
+            , waitSeq = 0
+            , pauseSeat = -1
+            , lastSent = 0
+            , fxq = []
+            }
+
         model =
             { pacing = pacing
             , seed = seed1
-            , waitSeq = 0
-            , fxq = []
-            , pauseSeat = -1
-            , episode = episode
-            , seq = 0
-            , bindings = bindings
-            , cpuFill = cpuFill
-            , lastSent = 0
+            , host = host
             , presence = presence
             }
     in
@@ -307,7 +300,7 @@ step msg cfg model =
             ( model, [] )
 
         MarkSent t ->
-            ( { model | lastSent = t }, [] )
+            ( mapHost (\h -> { h | lastSent = t }) model, [] )
 
         PublishPresence _ ->
             ( model, [] )
@@ -379,21 +372,24 @@ broadcast cfg model =
         p =
             model.pacing
 
+        h =
+            model.host
+
         ( snap, seq1 ) =
             Snapshot.makeSnapshot
                 { match = p.match
-                , bindings = model.bindings
-                , episode = model.episode
-                , seq = model.seq
+                , bindings = h.bindings
+                , episode = h.episode
+                , seq = h.seq
                 , tk = Settings.speedToString cfg.settings.tk
                 , tLeft = p.tLeft
                 , paused = p.paused
-                , pauseSeat = model.pauseSeat
+                , pauseSeat = h.pauseSeat
                 , modal = p.menuOpen || Match.isPrompting p.match
                 , log = p.log
                 , afkLeft = p.afkLeft
-                , waitSeq = model.waitSeq
-                , fx = model.fxq
+                , waitSeq = h.waitSeq
+                , fx = h.fxq
                 , go =
                     if Match.isOver p.match then
                         Just
@@ -406,7 +402,7 @@ broadcast cfg model =
                         Nothing
                 }
     in
-    ( { model | seq = seq1, fxq = [] }
+    ( mapHost (\host -> { host | seq = seq1, fxq = [] }) model
     , Cmd.batch
         [ Ports.peerCmd (Host.encodeEmitSt snap)
         , Task.perform (\pNow -> MarkSent (toFloat (Time.posixToMillis pNow))) Time.now
@@ -509,7 +505,12 @@ pauseNow pauseSeat model =
                     , afkLeft = Just (toFloat Match.afkMs)
                     , log = Copy.pushLog "Pausa (max 10 secondi)." p.log
                 }
-            , pauseSeat = pauseSeat
+            , host =
+                let
+                    h =
+                        model.host
+                in
+                { h | pauseSeat = pauseSeat }
           }
         , [ Broadcast ]
         )
@@ -520,7 +521,7 @@ resumePlay auto cfg model =
     let
         cleared =
             if model.pacing.paused then
-                { model | pauseSeat = -1 }
+                mapHost (\h -> { h | pauseSeat = -1 }) model
 
             else
                 model
@@ -565,11 +566,11 @@ applyOutcome model outcome =
                 model1
 
             else
-                { model1 | fxq = model1.fxq ++ FxWire.fromLocal outcome.gated }
+                mapHost (\h -> { h | fxq = h.fxq ++ FxWire.fromLocal outcome.gated }) model1
 
         model3 =
             if outcome.beganWait then
-                { model2 | waitSeq = model2.seq + 1 }
+                mapHost (\h -> { h | waitSeq = h.seq + 1 }) model2
 
             else
                 model2
@@ -589,6 +590,206 @@ applyOutcome model outcome =
 mapPacing : (Pacing.State -> Pacing.State) -> Model -> Model
 mapPacing f model =
     { model | pacing = f model.pacing }
+
+
+mapHost : (Host.HostState -> Host.HostState) -> Model -> Model
+mapHost f model =
+    { model | host = f model.host }
+
+
+
+-- ACT / PRESENCE (HostLink wire → TEA)
+
+
+applyAct : Config -> String -> Protocol.Action -> Model -> ( Model, Cmd Msg )
+applyAct cfg peer action host0 =
+    case Host.seatForPeer peer host0.host.bindings host0.pacing.match of
+        Nothing ->
+            ( host0, Cmd.none )
+
+        Just seat ->
+            let
+                intent =
+                    Host.interpretAct action
+                        { seat = seat
+                        , waiting = Match.isWaiting host0.pacing.match
+                        , next = Match.nextSeat host0.pacing.match
+                        , waitSeq = host0.host.waitSeq
+                        , promptSeat = Match.promptSeat host0.pacing.match
+                        }
+            in
+            case intent of
+                Host.Ignore ->
+                    ( host0, Cmd.none )
+
+                Host.DoTap ->
+                    if host0.pacing.paused || host0.pacing.menuOpen || Match.isOver host0.pacing.match then
+                        ( host0, Cmd.none )
+
+                    else
+                        update HumanTap cfg host0
+
+                Host.DoAnswer ans ->
+                    update (Answer ans) cfg host0
+
+                Host.DoPause ->
+                    if host0.pacing.paused || Match.isOver host0.pacing.match || host0.pacing.menuOpen then
+                        ( host0, Cmd.none )
+
+                    else
+                        update (PauseMenu { pauseSeat = seat }) cfg host0
+
+                Host.DoResume ->
+                    if host0.pacing.paused && host0.host.pauseSeat == seat then
+                        update (Resume False) cfg host0
+
+                    else
+                        ( host0, Cmd.none )
+
+                Host.DoAuto on ->
+                    let
+                        bindings1 =
+                            List.indexedMap
+                                (\i b ->
+                                    if i == seat then
+                                        { b | auto = on }
+
+                                    else
+                                        b
+                                )
+                                host0.host.bindings
+
+                        nm =
+                            Copy.seatName host0.pacing.match seat
+
+                        pacing0 =
+                            host0.pacing
+
+                        logged =
+                            { host0
+                                | host =
+                                    let
+                                        h =
+                                            host0.host
+                                    in
+                                    { h | bindings = bindings1 }
+                                , pacing =
+                                    { pacing0
+                                        | log =
+                                            Copy.pushLog
+                                                (if on then
+                                                    nm ++ ": autoplay attivo."
+
+                                                 else
+                                                    nm ++ ": autoplay spento."
+                                                )
+                                                pacing0.log
+                                    }
+                            }
+                    in
+                    if on then
+                        case step AutoKick cfg logged of
+                            ( _, [] ) ->
+                                effectsToCmd cfg logged [ Broadcast ]
+
+                            ( host1, effects ) ->
+                                effectsToCmd cfg host1 effects
+
+                    else
+                        effectsToCmd cfg logged [ Broadcast ]
+
+
+applyPresence :
+    Config
+    -> List String
+    -> List { peer : String, name : String, sameTab : Bool }
+    -> Model
+    -> ( Model, Cmd Msg )
+applyPresence cfg left rejoining host0 =
+    let
+        afterLeft =
+            List.foldl
+                (\peerId acc ->
+                    case Host.seatLeft peerId acc.bindings acc.match of
+                        Nothing ->
+                            acc
+
+                        Just out ->
+                            { bindings = out.bindings
+                            , match = out.match
+                            , logs = Copy.pushLog out.log acc.logs
+                            , needResolve = acc.needResolve || out.resolvePrompt
+                            , needClear = acc.needClear || out.clearWait
+                            }
+                )
+                { bindings = host0.host.bindings
+                , match = host0.pacing.match
+                , logs = host0.pacing.log
+                , needResolve = False
+                , needClear = False
+                }
+                left
+
+        afterBack =
+            List.foldl
+                (\info ( bindings, match, logs ) ->
+                    case Host.seatBack info bindings match of
+                        Nothing ->
+                            ( bindings, match, logs )
+
+                        Just out ->
+                            let
+                                nm =
+                                    Copy.seatName out.match out.seat
+                            in
+                            ( out.bindings, out.match, Copy.pushLog (nm ++ " è tornato al tavolo.") logs )
+                )
+                ( afterLeft.bindings, afterLeft.match, afterLeft.logs )
+                rejoining
+
+        ( b2, m2, logs2 ) =
+            afterBack
+
+        m3 =
+            if afterLeft.needResolve then
+                Match.autoResolve m2
+
+            else
+                m2
+
+        m4 =
+            if afterLeft.needClear then
+                { m3 | waiting = False }
+
+            else
+                m3
+
+        pacing0 =
+            host0.pacing
+
+        host1 =
+            { host0
+                | host =
+                    let
+                        h =
+                            host0.host
+                    in
+                    { h | bindings = b2 }
+                , pacing = { pacing0 | match = m2, log = logs2 }
+            }
+
+        reschedule =
+            afterLeft.needResolve || afterLeft.needClear
+    in
+    if b2 /= host0.host.bindings || m4 /= host0.pacing.match then
+        let
+            ( host2, effects ) =
+                step (Commit m4 reschedule) cfg host1
+        in
+        effectsToCmd cfg host2 effects
+
+    else
+        ( host1, Cmd.none )
 
 
 
