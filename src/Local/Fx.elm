@@ -2,6 +2,7 @@ module Local.Fx exposing
     ( Buzz(..)
     , Fx(..)
     , Overlay
+    , Pct
     , TakeInfo
     , ToastInfo
     , TkMs
@@ -12,9 +13,12 @@ module Local.Fx exposing
     , gateSound
     , mediaCmds
     , overlayFrom
+    , pilePct
     , reducedMotionSkips
     , scheduleHold
+    , seatPct
     , slapCardId
+    , takeFlyEnabled
     , tkMs
     )
 
@@ -61,6 +65,13 @@ type Fx
 type alias Overlay =
     { toast : Maybe ToastInfo
     , shout : Maybe String
+    , take : Maybe TakeInfo
+    }
+
+
+type alias Pct =
+    { x : Float
+    , y : Float
     }
 
 
@@ -72,7 +83,7 @@ type alias TkMs =
 
 emptyOverlay : Overlay
 emptyOverlay =
-    { toast = Nothing, shout = Nothing }
+    { toast = Nothing, shout = Nothing, take = Nothing }
 
 
 
@@ -97,6 +108,35 @@ tkMs speed =
 reducedMotionSkips : String -> Bool
 reducedMotionSkips kind =
     kind == "fly" || kind == "jackpot" || kind == "sparks"
+
+
+{-| Whether take fly clones/translate path should render.
+`prefersReduced` comes from `prefers-reduced-motion: reduce`.
+When skipped, `+n` float and seat `got` pulse still show.
+-}
+takeFlyEnabled : Bool -> Bool
+takeFlyEnabled prefersReduced =
+    not (prefersReduced && reducedMotionSkips "fly")
+
+
+{-| Seat chip % inside `#felt` — same formula as `seatChip` / `guestSeatChip`.
+-}
+seatPct : Int -> Int -> Int -> Pct
+seatPct n me i =
+    let
+        angle =
+            pi / 2 + toFloat (modBy n (i - me)) * 2 * pi / toFloat n
+    in
+    { x = 50 + 40 * cos angle
+    , y = 50 + 40 * sin angle
+    }
+
+
+{-| Pile / mid marker % inside `#felt`.
+-}
+pilePct : Pct
+pilePct =
+    { x = 50, y = 50 }
 
 
 scheduleHold : Speed -> List Fx -> Int
@@ -141,6 +181,9 @@ overlayFrom events =
                 Shout w ->
                     { acc | shout = Just w }
 
+                Take t ->
+                    { acc | take = Just t }
+
                 _ ->
                     acc
         )
@@ -173,11 +216,11 @@ gateSound sound events =
             events
 
 
-{-| Port-bound media: sfx, buzz, take, shout (sparks + sh\_\* tones). Toast stays in Elm.
-Take payloads include `fly` ms from Speed so JS does not mirror tk settings.
+{-| Port-bound media: sfx, buzz, shout (sparks). Toast + take visuals stay in Elm.
+Big takes emit a thin `jackpot` bridge for JS banner/particles until item 04.
 -}
 mediaCmds : Speed -> List Fx -> List Encode.Value
-mediaCmds speed events =
+mediaCmds _ events =
     List.filterMap
         (\fx ->
             case fx of
@@ -185,15 +228,17 @@ mediaCmds speed events =
                     Nothing
 
                 Take t ->
-                    Just
-                        (Encode.object
-                            [ ( "t", Encode.string "take" )
-                            , ( "o", Encode.int t.owner )
-                            , ( "n", Encode.int t.n )
-                            , ( "big", Encode.int t.big )
-                            , ( "fly", Encode.int (tkMs speed).fly )
-                            ]
-                        )
+                    if t.big > 0 then
+                        Just
+                            (Encode.object
+                                [ ( "t", Encode.string "jackpot" )
+                                , ( "o", Encode.int t.owner )
+                                , ( "big", Encode.int t.big )
+                                ]
+                            )
+
+                    else
+                        Nothing
 
                 _ ->
                     Just (encode fx)

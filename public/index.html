@@ -41,9 +41,6 @@
   function rand(n) {
     return Math.floor(Math.random() * n);
   }
-  function seatEl(i) {
-    return document.querySelector('.seat[data-seat="' + i + '"]');
-  }
   function letters(t, step, colors) {
     return Array.from(String(t)).map(function (ch, k) {
       if (ch === " ") return '<span class="sp"> </span>';
@@ -73,99 +70,24 @@
       setTimeout(function (el) { return function () { el.remove(); }; }(s), dur + 100);
     }
   }
-  function jackpot(i, lv) {
-    var el = seatEl(i), pile = document.getElementById("pile");
-    if (!el || !pile) return;
+  /** Thin jackpot bridge until 04 — banner + center sparks; no seatEl. */
+  function jackpot(lv) {
     var t = document.createElement("div");
     t.className = "jp" + (lv > 1 ? " gold" : "");
     t.innerHTML = letters(lv > 1 ? "MAZZETTO D'ORO!" : "BEL MAZZETTO!", 45, lv > 1 ? RAINBOW : null);
     document.body.appendChild(t);
     setTimeout(function () { t.remove(); }, 2100);
     if (skipsHeavy("jackpot")) return;
-    var a = pile.getBoundingClientRect();
-    var b = (el.querySelector(".dk") || el).getBoundingClientRect();
-    var cx = a.left + a.width / 2, cy = a.top + a.height / 2;
-    var tx = b.left + b.width / 2 - cx, ty = b.top + b.height / 2 - cy;
-    var COLS = ["#ffe066", "#ff5c8a", "#4fc3ff", "#7ee081", "#ffffff", "#ff8a3d", "#c77dff", "#f4b63c"];
-    var N = lv > 1 ? 70 : 36;
-    for (var k = 0; k < N; k++) {
-      var s = document.createElement("span");
-      s.className = "star";
-      s.textContent = k % 4 ? "★" : "✦";
-      s.style.cssText = "left:" + cx + "px;top:" + cy + "px;color:" + COLS[k % COLS.length] + ";font-size:" + (12 + rand(lv > 1 ? 24 : 16)) + "px";
-      document.body.appendChild(s);
-      var ang = Math.random() * Math.PI * 2, r = 60 + Math.random() * (lv > 1 ? 180 : 115);
-      var bx = Math.cos(ang) * r, by = Math.sin(ang) * r, dur = 1300 + rand(800);
-      try {
-        s.animate(
-          [
-            { transform: "translate(-50%,-50%) scale(.2)", opacity: 0 },
-            { transform: "translate(calc(-50% + " + bx + "px),calc(-50% + " + by + "px)) scale(1.25) rotate(" + rand(180) + "deg)", opacity: 1, offset: 0.35 },
-            { transform: "translate(calc(-50% + " + bx * 1.08 + "px),calc(-50% + " + (by * 1.08 + 12) + "px)) scale(1) rotate(" + rand(360) + "deg)", opacity: 1, offset: 0.62 },
-            { transform: "translate(calc(-50% + " + tx + "px),calc(-50% + " + ty + "px)) scale(.3)", opacity: 0 }
-          ],
-          { duration: dur, delay: rand(220), easing: "cubic-bezier(.3,.7,.4,1)", fill: "forwards" }
-        );
-      } catch (e) {}
-      setTimeout(function (el) { return function () { el.remove(); }; }(s), dur + 600);
-    }
-  }
-  function flyToChip(i, fly) {
-    var pile = document.getElementById("pile"), el = seatEl(i);
-    if (!pile || !el || skipsHeavy("fly")) return;
-    var a = pile.getBoundingClientRect();
-    var b = (el.querySelector(".dk") || el).getBoundingClientRect();
-    var dx = b.left + b.width / 2 - (a.left + a.width / 2);
-    var dy = b.top + b.height / 2 - (a.top + a.height / 2);
-    var slots = pile.querySelectorAll(".slot, .card");
-    Array.prototype.forEach.call(slots, function (s, k, all) {
-      var t0 = getComputedStyle(s).transform;
-      var c = s.cloneNode(true);
-      c.className = "fly";
-      c.style.cssText = "left:" + a.left + "px;top:" + a.top + "px;width:" + a.width + "px;height:" + a.height + "px";
-      Array.prototype.forEach.call(c.querySelectorAll(".in"), function (x) { x.classList.remove("in"); });
-      c.classList.remove("in");
-      document.body.appendChild(c);
-      var base = t0 && t0 !== "none" ? t0 : "";
-      try {
-        var an = c.animate(
-          [
-            { transform: base, opacity: 1 },
-            { transform: "translate(0,-26px) scale(1.12) " + base, opacity: 1, offset: 0.25 },
-            { transform: "translate(" + dx + "px," + dy + "px) scale(.22) rotate(" + (18 + k * 6) + "deg)", opacity: 0.15 }
-          ],
-          { duration: fly, delay: (all.length - 1 - k) * fly * 0.1, easing: "cubic-bezier(.45,0,.25,1)", fill: "forwards" }
-        );
-        an.onfinish = function () { c.remove(); };
-      } catch (e) {
-        c.remove();
-      }
-      setTimeout(function () { c.remove(); }, fly * 1.6 + 400);
-    });
-  }
-  function animTake(i, n, big, fly) {
-    var el = seatEl(i);
-    if (!el) return;
-    if (big) jackpot(i, big);
-    flyToChip(i, fly);
-    setTimeout(function () {
-      var f = document.createElement("span");
-      f.className = "fl";
-      f.textContent = "+" + (n | 0);
-      el.appendChild(f);
-      setTimeout(function () { f.remove(); }, 2300);
-      el.classList.remove("got");
-      void el.offsetWidth;
-      el.classList.add("got");
-      setTimeout(function () { el.classList.remove("got"); }, 1700);
-    }, fly * 0.75);
+    sparks(
+      ["#ffe066", "#ff5c8a", "#4fc3ff", "#7ee081", "#ffffff", "#ff8a3d", "#c77dff", "#f4b63c"],
+      lv > 1 ? 70 : 36
+    );
   }
   function applyFx(e) {
     if (!e || typeof e !== "object") return;
-    if (e.t === "take") {
+    if (e.t === "jackpot") {
       audio.audioInit();
-      var fly = +e.fly || 1300;
-      animTake(+e.o, +e.n, +e.big || 0, fly);
+      jackpot(+e.big || 0);
     } else if (e.t === "shout") {
       audio.audioInit();
       var w = String(e.w || "");
@@ -183,7 +105,10 @@
     }
   }
 
-  var app = Elm.Main.init({ node: document.getElementById("app") });
+  var app = Elm.Main.init({
+    node: document.getElementById("app"),
+    flags: { reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches }
+  });
   window.JuscPeerRoom.attachPeerPorts(app);
   if (app.ports) {
     if (app.ports.mediaCmd) {

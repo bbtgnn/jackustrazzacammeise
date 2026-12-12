@@ -60,37 +60,29 @@ mediaCodecTests =
                             , ( "big", Encode.int 1 )
                             ]
                         )
-        , test "mediaCmds adds fly ms from Speed on take payload" <|
+        , test "mediaCmds omits take orchestration; big take emits thin jackpot" <|
             \_ ->
                 Expect.all
                     [ \_ ->
                         Fx.mediaCmds Norm [ Fx.Take { owner = 0, n = 3, big = 0 } ]
-                            |> List.head
-                            |> Expect.equal
-                                (Just
-                                    (Encode.object
-                                        [ ( "t", Encode.string "take" )
-                                        , ( "o", Encode.int 0 )
-                                        , ( "n", Encode.int 3 )
-                                        , ( "big", Encode.int 0 )
-                                        , ( "fly", Encode.int 1300 )
-                                        ]
-                                    )
-                                )
+                            |> List.length
+                            |> Expect.equal 0
                     , \_ ->
-                        Fx.mediaCmds Fast [ Fx.Take { owner = 1, n = 1, big = 0 } ]
-                            |> List.head
+                        Fx.mediaCmds Norm [ Fx.Take { owner = 1, n = 5, big = 2 } ]
                             |> Expect.equal
-                                (Just
-                                    (Encode.object
-                                        [ ( "t", Encode.string "take" )
-                                        , ( "o", Encode.int 1 )
-                                        , ( "n", Encode.int 1 )
-                                        , ( "big", Encode.int 0 )
-                                        , ( "fly", Encode.int 700 )
-                                        ]
-                                    )
-                                )
+                                [ Encode.object
+                                    [ ( "t", Encode.string "jackpot" )
+                                    , ( "o", Encode.int 1 )
+                                    , ( "big", Encode.int 2 )
+                                    ]
+                                ]
+                    , \_ ->
+                        Fx.mediaCmds Norm
+                            [ Fx.Sfx "take"
+                            , Fx.Take { owner = 0, n = 1, big = 0 }
+                            ]
+                            |> List.length
+                            |> Expect.equal 1
                     ]
                     ()
         , test "toast / shout encode oracle-shaped payloads" <|
@@ -174,7 +166,7 @@ soundGateTests =
                         [ Fx.Sfx "slap", Fx.Buzz (Fx.BuzzMs 25) ]
                 in
                 Expect.equal ev (Fx.gateSound True ev)
-        , test "mediaCmds omits toast (Elm overlay), keeps sfx/buzz/take/shout" <|
+        , test "mediaCmds omits toast and take; keeps sfx/buzz/shout (+jackpot if big)" <|
             \_ ->
                 Fx.mediaCmds Norm
                     [ Fx.Toast { big = "Hi", sub = "" }
@@ -183,7 +175,7 @@ soundGateTests =
                     , Fx.Take { owner = 0, n = 1, big = 0 }
                     ]
                     |> List.length
-                    |> Expect.equal 3
+                    |> Expect.equal 2
         ]
 
 
@@ -479,18 +471,45 @@ overlayPolicyTests =
                             |> Expect.equal 750
                     ]
                     ()
-        , test "overlayFrom picks latest toast and shout" <|
+        , test "overlayFrom picks latest toast, shout, and take" <|
             \_ ->
                 Fx.overlayFrom
                     [ Fx.Sfx "slap"
                     , Fx.Toast { big = "One", sub = "a" }
                     , Fx.Shout "papi"
                     , Fx.Toast { big = "Two", sub = "b" }
+                    , Fx.Take { owner = 1, n = 4, big = 0 }
                     ]
                     |> Expect.equal
                         { toast = Just { big = "Two", sub = "b" }
                         , shout = Just "papi"
+                        , take = Just { owner = 1, n = 4, big = 0 }
                         }
+        , test "seatPct: 2 seats me=0 → seat0 bottom, seat1 top" <|
+            \_ ->
+                let
+                    s0 =
+                        Fx.seatPct 2 0 0
+
+                    s1 =
+                        Fx.seatPct 2 0 1
+                in
+                Expect.all
+                    [ \_ -> Expect.within (Expect.Absolute 0.01) 50 s0.x
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 90 s0.y
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 50 s1.x
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 10 s1.y
+                    , \_ -> Fx.pilePct |> Expect.equal { x = 50, y = 50 }
+                    ]
+                    ()
+        , test "takeFlyEnabled: reduced-motion + fly skip → no fly; +n/got still allowed" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Fx.takeFlyEnabled False |> Expect.equal True
+                    , \_ -> Fx.takeFlyEnabled True |> Expect.equal False
+                    , \_ -> Fx.reducedMotionSkips "fly" |> Expect.equal True
+                    ]
+                    ()
         ]
 
 

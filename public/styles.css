@@ -30,7 +30,17 @@ input.tx{
 @keyframes up{0%{transform:translateX(-50%) scale(.4);opacity:0}15%{transform:translateX(-50%) scale(1.2);opacity:1}30%{transform:translateX(-50%)}75%{opacity:1}100%{transform:translateX(-50%) translateY(-30px);opacity:0}}
 .seat.got .np{animation:got 1.6s ease-out}
 @keyframes got{0%,40%{background:rgba(244,182,60,.75);border-color:var(--acc)}}
-.fly{position:fixed;z-index:12;pointer-events:none;will-change:transform}
+.fly{
+  position:absolute;left:50%;top:50%;z-index:12;pointer-events:none;will-change:left,top,transform;
+  width:clamp(48px,14vw,72px);aspect-ratio:5/7;margin:0;padding:0;
+  animation:flyTo var(--fly,1300ms) cubic-bezier(.45,0,.25,1) var(--d,0ms) forwards;
+}
+.fly .dk{width:100%;height:100%}
+@keyframes flyTo{
+  0%{left:50%;top:50%;transform:translate(-50%,-50%) scale(1);opacity:1}
+  25%{left:50%;top:50%;transform:translate(-50%,calc(-50% - 26px)) scale(1.12);opacity:1}
+  100%{left:var(--tx,50%);top:var(--ty,50%);transform:translate(-50%,-50%) scale(.22) rotate(var(--rot,18deg));opacity:.15}
+}
 .toast{position:fixed;left:0;right:0;top:22%;z-index:15;text-align:center;pointer-events:none;opacity:0;padding:0 16px}
 .toast b span{display:inline-block;animation:lp .45s cubic-bezier(.2,1.6,.4,1) both;animation-delay:var(--d)}
 .toast b .sp{width:.3em}

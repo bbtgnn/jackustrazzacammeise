@@ -30,7 +30,12 @@ import Time
 -- APP
 
 
-main : Program () Model Msg
+type alias Flags =
+    { reducedMotion : Bool
+    }
+
+
+main : Program Flags Model Msg
 main =
     Browser.element
         { init = init
@@ -73,6 +78,7 @@ type alias Model =
     , fxGen : Int
     , slapId : Maybe Int
     , motion : Transition.AnimState
+    , reducedMotion : Bool
     , connection : Connection
     , onlineCode : String
     , onlineStatus : String
@@ -131,8 +137,8 @@ type Msg
 -- INIT
 
 
-init : () -> ( Model, Cmd Msg )
-init _ =
+init : Flags -> ( Model, Cmd Msg )
+init flags =
     ( { mode = Local
       , settings = Settings.defaults
       , screen = Setup
@@ -158,6 +164,7 @@ init _ =
                 , Scale.init "shout" 1
                 , Scale.init "modal" 1
                 ]
+      , reducedMotion = flags.reducedMotion
       , connection = Conn.idle
       , onlineCode = ""
       , onlineStatus = ""
@@ -737,20 +744,14 @@ afterMatch model m reschedule =
             Fx.overlayFrom events
 
         gen =
-            if overlay.toast /= Nothing || overlay.shout /= Nothing then
+            if hasOverlayVisual overlay then
                 model.fxGen + 1
 
             else
                 model.fxGen
 
-        showMs =
-            max (Fx.tkMs model.settings.tk).show
-                (if overlay.shout /= Nothing then
-                    1350
-
-                 else
-                    0
-                )
+        clearMs =
+            overlayClearMs model.settings.tk overlay
 
         hadPrompt =
             case model.match of
@@ -816,33 +817,15 @@ afterMatch model m reschedule =
                 |> Cmd.batch
 
         clearCmd =
-            if overlay.toast /= Nothing || overlay.shout /= Nothing then
-                Process.sleep (toFloat showMs)
+            if hasOverlayVisual overlay then
+                Process.sleep (toFloat clearMs)
                     |> Task.perform (\_ -> FxClear gen)
 
             else
                 Cmd.none
 
         nextOverlay =
-            if overlay.toast == Nothing && overlay.shout == Nothing then
-                model.fxOverlay
-
-            else
-                { toast =
-                    case overlay.toast of
-                        Just t ->
-                            Just t
-
-                        Nothing ->
-                            model.fxOverlay.toast
-                , shout =
-                    case overlay.shout of
-                        Just w ->
-                            Just w
-
-                        Nothing ->
-                            model.fxOverlay.shout
-                }
+            mergeFxOverlay overlay model.fxOverlay
 
         h0 =
             model.host
@@ -1747,20 +1730,14 @@ applyGuestAccepted g1 snap model =
             Fx.overlayFrom localFx
 
         gen =
-            if overlay.toast /= Nothing || overlay.shout /= Nothing then
+            if hasOverlayVisual overlay then
                 model.fxGen + 1
 
             else
                 model.fxGen
 
-        showMs =
-            max (Fx.tkMs model.settings.tk).show
-                (if overlay.shout /= Nothing then
-                    1350
-
-                 else
-                    0
-                )
+        clearMs =
+            overlayClearMs model.settings.tk overlay
 
         motion =
             model.motion
@@ -1787,25 +1764,7 @@ applyGuestAccepted g1 snap model =
                    )
 
         nextOverlay =
-            if overlay.toast == Nothing && overlay.shout == Nothing then
-                model.fxOverlay
-
-            else
-                { toast =
-                    case overlay.toast of
-                        Just t ->
-                            Just t
-
-                        Nothing ->
-                            model.fxOverlay.toast
-                , shout =
-                    case overlay.shout of
-                        Just s ->
-                            Just s
-
-                        Nothing ->
-                            model.fxOverlay.shout
-                }
+            mergeFxOverlay overlay model.fxOverlay
 
         mediaCmd =
             gated
@@ -1814,8 +1773,8 @@ applyGuestAccepted g1 snap model =
                 |> Cmd.batch
 
         clearCmd =
-            if overlay.toast /= Nothing || overlay.shout /= Nothing then
-                Process.sleep (toFloat showMs)
+            if hasOverlayVisual overlay then
+                Process.sleep (toFloat clearMs)
                     |> Task.perform (\_ -> FxClear gen)
 
             else
@@ -2817,6 +2776,7 @@ viewGuestTable model snap =
                             ]
                         ]
                    ]
+                ++ takeFlyNodes model n me
             )
         , div
             [ Attr.id "claim"
@@ -2941,16 +2901,10 @@ viewGuestTable model snap =
 
 
 guestSeatChip : Model -> Int -> Int -> String -> Protocol.Snapshot -> Int -> Protocol.SeatView -> Html Msg
-guestSeatChip _ n me meId snap i seat =
+guestSeatChip model n me meId snap i seat =
     let
-        angle =
-            pi / 2 + toFloat (modBy n (i - me)) * 2 * pi / toFloat n
-
-        x =
-            50 + 40 * cos angle
-
-        y =
-            50 + 40 * sin angle
+        pos =
+            Fx.seatPct n me i
 
         alive =
             seat.c >= 0
@@ -2964,6 +2918,22 @@ guestSeatChip _ n me meId snap i seat =
 
         canTap =
             snap.w == i && Guest.mine meId i snap && not snap.pa
+
+        takeHere =
+            case model.fxOverlay.take of
+                Just t ->
+                    t.owner == i
+
+                Nothing ->
+                    False
+
+        takeN =
+            case model.fxOverlay.take of
+                Just t ->
+                    t.n
+
+                Nothing ->
+                    0
     in
     div
         ([ Attr.classList
@@ -2973,10 +2943,11 @@ guestSeatChip _ n me meId snap i seat =
             , ( "turn", alive && i == snap.tu && not snap.ov )
             , ( "out", not alive )
             , ( "mine", canTap )
+            , ( "got", takeHere )
             ]
          , Attr.attribute "data-seat" (String.fromInt i)
-         , Attr.style "left" (String.fromFloat x ++ "%")
-         , Attr.style "top" (String.fromFloat y ++ "%")
+         , Attr.style "left" (String.fromFloat pos.x ++ "%")
+         , Attr.style "top" (String.fromFloat pos.y ++ "%")
          ]
             ++ (if canTap then
                     [ Events.onClick HumanTap ]
@@ -2994,6 +2965,11 @@ guestSeatChip _ n me meId snap i seat =
             (List.range 0 (layers - 1)
                 |> List.map (\k -> Html.node "i" [ Attr.style "--k" (String.fromInt k) ] [])
             )
+        , if takeHere then
+            span [ Attr.class "fl" ] [ text ("+" ++ String.fromInt takeN) ]
+
+          else
+            text ""
         , div [ Attr.class "np" ]
             [ span [ Attr.class "nm" ] [ text seat.n ]
             , span [ Attr.class "ct" ]
@@ -3386,6 +3362,7 @@ viewTable model =
                                     ]
                                 ]
                            ]
+                        ++ takeFlyNodes model n me
                     )
                 , div
                     [ Attr.id "claim"
@@ -3486,14 +3463,8 @@ actSubtitle m =
 seatChip : Model -> Int -> Int -> Int -> Match.Match -> Int -> Match.Seat -> Html Msg
 seatChip model n me turn m i seat =
     let
-        angle =
-            pi / 2 + toFloat (modBy n (i - me)) * 2 * pi / toFloat n
-
-        x =
-            50 + 40 * cos angle
-
-        y =
-            50 + 40 * sin angle
+        pos =
+            Fx.seatPct n me i
 
         alive =
             seat.alive
@@ -3510,6 +3481,22 @@ seatChip model n me turn m i seat =
 
         showAfk =
             afkSeatIndex model m == Just i
+
+        takeHere =
+            case model.fxOverlay.take of
+                Just t ->
+                    t.owner == i
+
+                Nothing ->
+                    False
+
+        takeN =
+            case model.fxOverlay.take of
+                Just t ->
+                    t.n
+
+                Nothing ->
+                    0
     in
     div
         ([ Attr.classList
@@ -3518,10 +3505,11 @@ seatChip model n me turn m i seat =
             , ( "turn", alive && i == turn && not (Match.isOver m) )
             , ( "out", not alive )
             , ( "mine", canTap )
+            , ( "got", takeHere )
             ]
          , Attr.attribute "data-seat" (String.fromInt i)
-         , Attr.style "left" (String.fromFloat x ++ "%")
-         , Attr.style "top" (String.fromFloat y ++ "%")
+         , Attr.style "left" (String.fromFloat pos.x ++ "%")
+         , Attr.style "top" (String.fromFloat pos.y ++ "%")
          ]
             ++ (if canTap then
                     [ Events.onClick HumanTap ]
@@ -3539,6 +3527,11 @@ seatChip model n me turn m i seat =
             (List.range 0 (layers - 1)
                 |> List.map (\k -> Html.node "i" [ Attr.style "--k" (String.fromInt k) ] [])
             )
+        , if takeHere then
+            span [ Attr.class "fl" ] [ text ("+" ++ String.fromInt takeN) ]
+
+          else
+            text ""
         , div [ Attr.class "np" ]
             [ span [ Attr.class "nm" ] [ text seat.name ]
             , span [ Attr.class "ct" ]
@@ -3903,6 +3896,106 @@ fxOverlays model =
             Nothing ->
                 text ""
         ]
+
+
+hasOverlayVisual : Fx.Overlay -> Bool
+hasOverlayVisual o =
+    o.toast /= Nothing || o.shout /= Nothing || o.take /= Nothing
+
+
+mergeFxOverlay : Fx.Overlay -> Fx.Overlay -> Fx.Overlay
+mergeFxOverlay incoming current =
+    if not (hasOverlayVisual incoming) then
+        current
+
+    else
+        { toast =
+            case incoming.toast of
+                Just t ->
+                    Just t
+
+                Nothing ->
+                    current.toast
+        , shout =
+            case incoming.shout of
+                Just w ->
+                    Just w
+
+                Nothing ->
+                    current.shout
+        , take =
+            case incoming.take of
+                Just t ->
+                    Just t
+
+                Nothing ->
+                    current.take
+        }
+
+
+overlayClearMs : Speed -> Fx.Overlay -> Int
+overlayClearMs tk overlay =
+    let
+        showMs =
+            max (Fx.tkMs tk).show
+                (if overlay.shout /= Nothing then
+                    1350
+
+                 else
+                    0
+                )
+
+        takeMs =
+            case overlay.take of
+                Just t ->
+                    Fx.scheduleHold tk [ Fx.Take t ]
+
+                Nothing ->
+                    0
+    in
+    max showMs takeMs
+
+
+takeFlyNodes : Model -> Int -> Int -> List (Html Msg)
+takeFlyNodes model n me =
+    case model.fxOverlay.take of
+        Nothing ->
+            []
+
+        Just t ->
+            if not (Fx.takeFlyEnabled model.reducedMotion) then
+                []
+
+            else
+                let
+                    target =
+                        Fx.seatPct n me t.owner
+
+                    flyMs =
+                        (Fx.tkMs model.settings.tk).fly
+
+                    count =
+                        min 8 (max 1 t.n)
+                in
+                List.range 0 (count - 1)
+                    |> List.map
+                        (\k ->
+                            div
+                                [ Attr.class "fly"
+                                , Attr.style "--tx" (String.fromFloat target.x ++ "%")
+                                , Attr.style "--ty" (String.fromFloat target.y ++ "%")
+                                , Attr.style "--fly" (String.fromInt flyMs ++ "ms")
+                                , Attr.style "--d"
+                                    (String.fromInt
+                                        (round (toFloat (count - 1 - k) * toFloat flyMs * 0.1))
+                                        ++ "ms"
+                                    )
+                                , Attr.style "--rot" (String.fromInt (18 + k * 6) ++ "deg")
+                                ]
+                                [ div [ Attr.class "dk" ]
+                                    [ Html.node "i" [ Attr.style "--k" "0" ] [] ]
+                                ]
+                        )
 
 
 toastLetters : String -> Int -> List (Html Msg)

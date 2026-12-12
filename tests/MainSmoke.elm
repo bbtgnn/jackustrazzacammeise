@@ -13,7 +13,7 @@ tests =
             \_ ->
                 let
                     ( model, _ ) =
-                        Main.init ()
+                        Main.init { reducedMotion = False }
                 in
                 Main.view model
                     |> Query.fromHtml
