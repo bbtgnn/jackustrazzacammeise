@@ -1,17 +1,20 @@
-module LocalFx exposing (tests)
+module FxTest exposing (tests)
 
 import Domain.Match as Match exposing (Action(..))
 import Expect
+import Fx
+import Fx.Media as Media
+import Fx.Overlay as Overlay
+import Fx.Timing as Timing
 import Json.Decode as Decode
 import Json.Encode as Encode
-import Local.Fx as Fx
-import Local.Settings exposing (Speed(..))
+import Settings exposing (Speed(..))
 import Test exposing (Test, describe, test)
 
 
 tests : Test
 tests =
-    describe "Local.Fx (05 seams 1–3)"
+    describe "Fx (+ Timing/Media/Overlay)"
         [ mediaCodecTests
         , soundGateTests
         , diffTests
@@ -24,7 +27,7 @@ mediaCodecTests =
     describe "media codec"
         [ test "sfx encodes {t,k}" <|
             \_ ->
-                Fx.encode (Fx.Sfx "slap")
+                Media.encode (Fx.Sfx "slap")
                     |> Expect.equal
                         (Encode.object
                             [ ( "t", Encode.string "sfx" )
@@ -33,7 +36,7 @@ mediaCodecTests =
                         )
         , test "buzz encodes {t,ms} int" <|
             \_ ->
-                Fx.encode (Fx.Buzz (Fx.BuzzMs 60))
+                Media.encode (Fx.Buzz (Fx.BuzzMs 60))
                     |> Expect.equal
                         (Encode.object
                             [ ( "t", Encode.string "buzz" )
@@ -42,7 +45,7 @@ mediaCodecTests =
                         )
         , test "buzz encodes {t,ms} pattern array" <|
             \_ ->
-                Fx.encode (Fx.Buzz (Fx.BuzzPattern [ 100, 60, 100 ]))
+                Media.encode (Fx.Buzz (Fx.BuzzPattern [ 100, 60, 100 ]))
                     |> Expect.equal
                         (Encode.object
                             [ ( "t", Encode.string "buzz" )
@@ -51,7 +54,7 @@ mediaCodecTests =
                         )
         , test "take encodes {t,o,n,big}" <|
             \_ ->
-                Fx.encode (Fx.Take { owner = 2, n = 7, big = 1 })
+                Media.encode (Fx.Take { owner = 2, n = 7, big = 1 })
                     |> Expect.equal
                         (Encode.object
                             [ ( "t", Encode.string "take" )
@@ -64,15 +67,15 @@ mediaCodecTests =
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.mediaCmds [ Fx.Take { owner = 0, n = 3, big = 0 } ]
+                        Media.mediaCmds [ Fx.Take { owner = 0, n = 3, big = 0 } ]
                             |> List.length
                             |> Expect.equal 0
                     , \_ ->
-                        Fx.mediaCmds [ Fx.Take { owner = 1, n = 5, big = 2 } ]
+                        Media.mediaCmds [ Fx.Take { owner = 1, n = 5, big = 2 } ]
                             |> List.length
                             |> Expect.equal 0
                     , \_ ->
-                        Fx.mediaCmds
+                        Media.mediaCmds
                             [ Fx.Sfx "take"
                             , Fx.Sfx "jack"
                             , Fx.Take { owner = 0, n = 5, big = 2 }
@@ -93,7 +96,7 @@ mediaCodecTests =
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.encode (Fx.Toast { big = "Jolly!", sub = "Tu si prende tutto" })
+                        Media.encode (Fx.Toast { big = "Jolly!", sub = "Tu si prende tutto" })
                             |> Expect.equal
                                 (Encode.object
                                     [ ( "t", Encode.string "toast" )
@@ -102,7 +105,7 @@ mediaCodecTests =
                                     ]
                                 )
                     , \_ ->
-                        Fx.encode (Fx.Shout "papi")
+                        Media.encode (Fx.Shout "papi")
                             |> Expect.equal
                                 (Encode.object
                                     [ ( "t", Encode.string "shout" )
@@ -126,7 +129,7 @@ mediaCodecTests =
                 Expect.all
                     (List.map
                         (\fx _ ->
-                            Decode.decodeValue Fx.decoder (Fx.encode fx)
+                            Decode.decodeValue Media.decoder (Media.encode fx)
                                 |> Expect.equal (Ok fx)
                         )
                         samples
@@ -140,7 +143,7 @@ soundGateTests =
     describe "sound gate"
         [ test "sound=False drops sfx and buzz, keeps toast/shout/take for visuals" <|
             \_ ->
-                Fx.gateSound False
+                Media.gateSound False
                     [ Fx.Sfx "slap"
                     , Fx.Buzz (Fx.BuzzMs 60)
                     , Fx.Toast { big = "X", sub = "" }
@@ -154,13 +157,13 @@ soundGateTests =
                         ]
         , test "sound=False gated mediaCmds empty (visuals stay Elm-side)" <|
             \_ ->
-                Fx.gateSound False
+                Media.gateSound False
                     [ Fx.Sfx "slap"
                     , Fx.Buzz (Fx.BuzzMs 60)
                     , Fx.Shout "papi"
                     , Fx.Take { owner = 0, n = 5, big = 2 }
                     ]
-                    |> Fx.mediaCmds
+                    |> Media.mediaCmds
                     |> Expect.equal []
         , test "sound=True keeps sfx and buzz" <|
             \_ ->
@@ -168,12 +171,12 @@ soundGateTests =
                     ev =
                         [ Fx.Sfx "slap", Fx.Buzz (Fx.BuzzMs 25) ]
                 in
-                Expect.equal ev (Fx.gateSound True ev)
+                Expect.equal ev (Media.gateSound True ev)
         , test "mediaCmds ports only sfx/buzz; omits toast/shout/take" <|
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.mediaCmds
+                        Media.mediaCmds
                             [ Fx.Toast { big = "Hi", sub = "" }
                             , Fx.Sfx "slap"
                             , Fx.Shout "mama"
@@ -191,7 +194,7 @@ soundGateTests =
                                     ]
                                 ]
                     , \_ ->
-                        Fx.mediaCmds
+                        Media.mediaCmds
                             [ Fx.Take { owner = 0, n = 5, big = 2 }
                             , Fx.Sfx "jack"
                             ]
@@ -461,36 +464,36 @@ overlayPolicyTests =
         [ test "tk show/fly ms: slow 1800/1900, norm 1150/1300, fast 600/700" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Fx.tkMs Slow |> Expect.equal { show = 1800, fly = 1900 }
-                    , \_ -> Fx.tkMs Norm |> Expect.equal { show = 1150, fly = 1300 }
-                    , \_ -> Fx.tkMs Fast |> Expect.equal { show = 600, fly = 700 }
+                    [ \_ -> Timing.tkMs Slow |> Expect.equal { show = 1800, fly = 1900 }
+                    , \_ -> Timing.tkMs Norm |> Expect.equal { show = 1150, fly = 1300 }
+                    , \_ -> Timing.tkMs Fast |> Expect.equal { show = 600, fly = 700 }
                     ]
                     ()
         , test "reduced-motion skip set: fly/jackpot/sparks off; toast/shout stay" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Fx.reducedMotionSkips "fly" |> Expect.equal True
-                    , \_ -> Fx.reducedMotionSkips "jackpot" |> Expect.equal True
-                    , \_ -> Fx.reducedMotionSkips "sparks" |> Expect.equal True
-                    , \_ -> Fx.reducedMotionSkips "toast" |> Expect.equal False
-                    , \_ -> Fx.reducedMotionSkips "shout" |> Expect.equal False
-                    , \_ -> Fx.reducedMotionSkips "sfx" |> Expect.equal False
+                    [ \_ -> Timing.reducedMotionSkips "fly" |> Expect.equal True
+                    , \_ -> Timing.reducedMotionSkips "jackpot" |> Expect.equal True
+                    , \_ -> Timing.reducedMotionSkips "sparks" |> Expect.equal True
+                    , \_ -> Timing.reducedMotionSkips "toast" |> Expect.equal False
+                    , \_ -> Timing.reducedMotionSkips "shout" |> Expect.equal False
+                    , \_ -> Timing.reducedMotionSkips "sfx" |> Expect.equal False
                     ]
                     ()
         , test "scheduleHold: take uses fly+400; toast uses show" <|
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.scheduleHold Norm [ Fx.Take { owner = 0, n = 3, big = 0 } ]
+                        Timing.scheduleHold Norm [ Fx.Take { owner = 0, n = 3, big = 0 } ]
                             |> Expect.equal (1300 + 400)
                     , \_ ->
-                        Fx.scheduleHold Norm [ Fx.Take { owner = 0, n = 3, big = 1 } ]
+                        Timing.scheduleHold Norm [ Fx.Take { owner = 0, n = 3, big = 1 } ]
                             |> Expect.equal (1300 + 400 + 900)
                     , \_ ->
-                        Fx.scheduleHold Norm [ Fx.Toast { big = "X", sub = "" } ]
+                        Timing.scheduleHold Norm [ Fx.Toast { big = "X", sub = "" } ]
                             |> Expect.equal 1150
                     , \_ ->
-                        Fx.scheduleHold Fast [ Fx.Shout "culo" ]
+                        Timing.scheduleHold Fast [ Fx.Shout "culo" ]
                             |> Expect.equal 750
                     ]
                     ()
@@ -498,7 +501,7 @@ overlayPolicyTests =
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.overlayFrom
+                        Overlay.overlayFrom
                             [ Fx.Sfx "slap"
                             , Fx.Toast { big = "One", sub = "a" }
                             , Fx.Shout "papi"
@@ -512,7 +515,7 @@ overlayPolicyTests =
                                 , jackpot = Nothing
                                 }
                     , \_ ->
-                        Fx.overlayFrom [ Fx.Take { owner = 0, n = 8, big = 2 } ]
+                        Overlay.overlayFrom [ Fx.Take { owner = 0, n = 8, big = 2 } ]
                             |> Expect.equal
                                 { toast = Nothing
                                 , shout = Nothing
@@ -524,29 +527,29 @@ overlayPolicyTests =
         , test "jackpot/sparks particles gated by reduced-motion skip policy" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Fx.jackpotParticlesEnabled False |> Expect.equal True
-                    , \_ -> Fx.jackpotParticlesEnabled True |> Expect.equal False
-                    , \_ -> Fx.sparksEnabled False |> Expect.equal True
-                    , \_ -> Fx.sparksEnabled True |> Expect.equal False
+                    [ \_ -> Timing.jackpotParticlesEnabled False |> Expect.equal True
+                    , \_ -> Timing.jackpotParticlesEnabled True |> Expect.equal False
+                    , \_ -> Timing.sparksEnabled False |> Expect.equal True
+                    , \_ -> Timing.sparksEnabled True |> Expect.equal False
                     ]
                     ()
         , test "shout spark colors/N match oracle; jackpot particle counts" <|
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.shoutSparkSpec "papi"
+                        Timing.shoutSparkSpec "papi"
                             |> Expect.equal (Just { colors = [ "#ffe066", "#ffd23f", "#fff6c8" ], n = 24 })
                     , \_ ->
-                        Fx.shoutSparkSpec "mama"
+                        Timing.shoutSparkSpec "mama"
                             |> Expect.equal (Just { colors = [ "#ff6fae", "#ffb3d6", "#ffffff" ], n = 24 })
                     , \_ ->
-                        Fx.shoutSparkSpec "dead"
+                        Timing.shoutSparkSpec "dead"
                             |> Expect.equal (Just { colors = [ "#b8ff9a", "#6fdc5c", "#e8ffe0" ], n = 24 })
                     , \_ ->
-                        Fx.shoutSparkSpec "culo"
+                        Timing.shoutSparkSpec "culo"
                             |> Expect.equal (Just { colors = [ "#8dff7a", "#ffe066", "#ffffff" ], n = 14 })
                     , \_ ->
-                        Fx.jackpotSparkSpec 1
+                        Timing.jackpotSparkSpec 1
                             |> Expect.equal
                                 { colors =
                                     [ "#ffe066"
@@ -561,32 +564,32 @@ overlayPolicyTests =
                                 , n = 36
                                 }
                     , \_ ->
-                        Fx.jackpotSparkSpec 2 |> (\s -> s.n) |> Expect.equal 70
+                        Timing.jackpotSparkSpec 2 |> (\s -> s.n) |> Expect.equal 70
                     ]
                     ()
         , test "seatPct: 2 seats me=0 → seat0 bottom, seat1 top" <|
             \_ ->
                 let
                     s0 =
-                        Fx.seatPct 2 0 0
+                        Timing.seatPct 2 0 0
 
                     s1 =
-                        Fx.seatPct 2 0 1
+                        Timing.seatPct 2 0 1
                 in
                 Expect.all
                     [ \_ -> Expect.within (Expect.Absolute 0.01) 50 s0.x
                     , \_ -> Expect.within (Expect.Absolute 0.01) 90 s0.y
                     , \_ -> Expect.within (Expect.Absolute 0.01) 50 s1.x
                     , \_ -> Expect.within (Expect.Absolute 0.01) 10 s1.y
-                    , \_ -> Fx.pilePct |> Expect.equal { x = 50, y = 50 }
+                    , \_ -> Timing.pilePct |> Expect.equal { x = 50, y = 50 }
                     ]
                     ()
         , test "takeFlyEnabled: reduced-motion + fly skip → no fly; +n/got still allowed" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Fx.takeFlyEnabled False |> Expect.equal True
-                    , \_ -> Fx.takeFlyEnabled True |> Expect.equal False
-                    , \_ -> Fx.reducedMotionSkips "fly" |> Expect.equal True
+                    [ \_ -> Timing.takeFlyEnabled False |> Expect.equal True
+                    , \_ -> Timing.takeFlyEnabled True |> Expect.equal False
+                    , \_ -> Timing.reducedMotionSkips "fly" |> Expect.equal True
                     ]
                     ()
         ]

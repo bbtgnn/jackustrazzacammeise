@@ -1,10 +1,10 @@
 module OnlineGuestTable exposing (tests)
 
 import Expect
-import Local.Settings as Settings
 import Online.Guest as Guest
 import Online.Protocol as Protocol exposing (Snapshot)
 import Page.Table.Guest as GuestTable
+import Settings
 import Test exposing (Test, describe, test)
 
 

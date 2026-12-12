@@ -15,7 +15,6 @@ import App.HostLink as HostLink
 import App.Screen as Screen exposing (Root)
 import App.TableDriver as TableDriver
 import Json.Decode as Decode
-import Local.Settings as Settings
 import Online.Connection as Conn exposing (Role(..))
 import Page.Lobby as Lobby
 import Page.Over as Over
@@ -24,6 +23,7 @@ import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
+import Settings
 
 
 type alias Msgs msg =

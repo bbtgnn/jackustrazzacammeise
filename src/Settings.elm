@@ -1,4 +1,4 @@
-module Local.Settings exposing
+module Settings exposing
     ( PlayerSetup
     , Settings
     , Speed(..)

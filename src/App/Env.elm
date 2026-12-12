@@ -6,7 +6,7 @@ module App.Env exposing (Env, init)
 import Anim.Engine.Transition as Transition
 import Anim.Property.Opacity as Opacity
 import Anim.Property.Scale as Scale
-import Local.Settings as Settings exposing (Settings)
+import Settings exposing (Settings)
 
 
 type alias Env =

@@ -5,6 +5,9 @@ module Page.Table.Pacing exposing
     , State
     , afterMatch
     , armSchedule
+    , canSchedule
+    , delayMs
+    , needsHumanTap
     , resumePlay
     , runSchedule
     , subscriptions
@@ -18,13 +21,17 @@ Local and Host are thin adapters; Host maps Outcome → Broadcast / fxq / waitSe
 -}
 
 import Browser.Events
-import Domain.Match as Match exposing (Match, Mode(..), Prompt(..))
+import Copy
+import Domain.Match as Match exposing (Match, Mode(..), Phase(..), Prompt(..))
+import Fx
+import Fx.Media as Media
+import Fx.Overlay as Overlay exposing (Overlay)
+import Fx.Timing as Timing
 import Json.Encode as Encode
-import Local.Fx as Fx
-import Local.Session as Session
-import Local.Settings exposing (Settings, Speed)
-import Local.Ui as Ui
+import Settings exposing (Settings, Speed(..))
 import Time
+import Ui.Dialog as Dialog
+import Ui.Focus as FocusIds
 
 
 
@@ -49,7 +56,7 @@ type alias State =
     , afkLeft : Maybe Float
     , swapSel : Maybe Int
     , winnerName : Maybe String
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , fxGen : Int
     , slapId : Maybe Int
     , log : List String
@@ -131,7 +138,7 @@ afterMatch cfg prevState m reschedule =
 
         winnerName =
             Match.winner m
-                |> Maybe.map (Session.seatName m)
+                |> Maybe.map (Copy.seatName m)
 
         sid =
             prevState.scheduleId + 1
@@ -140,26 +147,26 @@ afterMatch cfg prevState m reschedule =
             Fx.diff prev m
 
         gated =
-            Fx.gateSound cfg.settings.sound events
+            Media.gateSound cfg.settings.sound events
 
         hold =
-            Fx.scheduleHold cfg.settings.tk events
+            Timing.scheduleHold cfg.settings.tk events
 
         delay =
-            Session.delayMs cfg.settings.speed (Match.phase m) + hold
+            delayMs cfg.settings.speed (Match.phase m) + hold
 
         overlay =
-            Fx.overlayFrom events
+            Overlay.overlayFrom events
 
         gen =
-            if hasOverlayVisual overlay then
+            if Overlay.hasOverlayVisual overlay then
                 prevState.fxGen + 1
 
             else
                 prevState.fxGen
 
         clearMs =
-            overlayClearMs cfg.settings.tk overlay
+            Overlay.overlayClearMs cfg.settings.tk overlay
 
         hadPrompt =
             Match.isPrompting prev
@@ -176,13 +183,13 @@ afterMatch cfg prevState m reschedule =
 
         focusEffects =
             if promptGone && not over then
-                [ Focus Ui.promptFocusRestore ]
+                [ Focus FocusIds.promptFocusRestore ]
 
             else
                 []
 
         media =
-            Fx.mediaCmds gated
+            Media.mediaCmds gated
 
         mediaEffects =
             if List.isEmpty media then
@@ -192,14 +199,14 @@ afterMatch cfg prevState m reschedule =
                 [ Media media ]
 
         clearEffects =
-            if hasOverlayVisual overlay then
+            if Overlay.hasOverlayVisual overlay then
                 [ SleepClearFx gen clearMs ]
 
             else
                 []
 
         nextOverlay =
-            mergeFxOverlay overlay prevState.fxOverlay
+            Overlay.mergeFxOverlay overlay prevState.fxOverlay
 
         state1 =
             { prevState
@@ -238,15 +245,15 @@ runSchedule cfg state =
         m =
             state.match
     in
-    if not (Session.canSchedule state.paused (Match.isOver m)) || state.menuOpen then
+    if not (canSchedule state.paused (Match.isOver m)) || state.menuOpen then
         idle state
 
     else if Match.isPrompting m then
         let
             seat =
-                Maybe.withDefault -1 (Session.promptSeat m)
+                Maybe.withDefault -1 (Match.promptSeat m)
         in
-        if seatIsCpu m seat || cfg.autoForSeat seat then
+        if Match.seatIsCpu m seat || cfg.autoForSeat seat then
             afterMatch cfg state (Match.autoStep m) True
 
         else
@@ -257,7 +264,7 @@ runSchedule cfg state =
             , hostSync = False
             }
 
-    else if Session.needsHumanTap (cfg.autoForSeat (Match.nextSeat m)) m then
+    else if needsHumanTap (cfg.autoForSeat (Match.nextSeat m)) m then
         { state =
             { state
                 | match = Match.beginWait m
@@ -292,18 +299,18 @@ resumePlay auto cfg state =
         if auto then
             if Match.isWaiting m then
                 afterMatch cfg
-                    { base | log = pushLog "Pausa finita: si riparte." state.log, scheduleId = sid }
+                    { base | log = Copy.pushLog "Pausa finita: si riparte." state.log, scheduleId = sid }
                     (Match.apply Match.Step { m | waiting = False })
                     True
 
             else if Match.isPrompting m then
                 afterMatch cfg
-                    { base | log = pushLog "Pausa finita: si riparte." state.log, scheduleId = sid }
+                    { base | log = Copy.pushLog "Pausa finita: si riparte." state.log, scheduleId = sid }
                     (Match.autoStep m)
                     True
 
             else
-                { state = { base | scheduleId = sid, log = pushLog "Pausa finita: si riparte." state.log }
+                { state = { base | scheduleId = sid, log = Copy.pushLog "Pausa finita: si riparte." state.log }
                 , effects = [ Schedule sid 300 ]
                 , gated = []
                 , beganWait = False
@@ -378,8 +385,8 @@ tickClockBody dtMs cfg state =
                     afterMatch cfg
                         { state
                             | log =
-                                pushLog
-                                    (Session.afkWaitLog (Session.seatName m (Match.nextSeat m)))
+                                Copy.pushLog
+                                    (Copy.afkWaitLog (Copy.seatName m (Match.nextSeat m)))
                                     state.log
                         }
                         (Match.apply Match.ExpireAfk m)
@@ -388,12 +395,12 @@ tickClockBody dtMs cfg state =
                 else if Match.isPrompting m then
                     let
                         nm =
-                            Session.promptSeat m
-                                |> Maybe.map (Session.seatName m)
+                            Match.promptSeat m
+                                |> Maybe.map (Copy.seatName m)
                                 |> Maybe.withDefault "Qualcuno"
                     in
                     afterMatch cfg
-                        { state | log = pushLog (Session.afkPromptLog nm) state.log }
+                        { state | log = Copy.pushLog (Copy.afkPromptLog nm) state.log }
                         (Match.apply Match.ExpireAfk m)
                         True
 
@@ -414,7 +421,7 @@ tickClockBody dtMs cfg state =
                 in
                 if t1 <= 0 then
                     afterMatch cfg
-                        { state | tLeft = 0, log = pushLog "Tempo scaduto!" state.log }
+                        { state | tLeft = 0, log = Copy.pushLog "Tempo scaduto!" state.log }
                         (Match.apply Match.ExpireTimer m)
                         True
 
@@ -423,100 +430,75 @@ tickClockBody dtMs cfg state =
 
 
 
--- HELPERS
+-- HELPERS / PACE GATES
 
 
-seatIsCpu : Match -> Int -> Bool
-seatIsCpu m i =
-    Match.seats m
-        |> List.drop i
-        |> List.head
-        |> Maybe.map .cpu
-        |> Maybe.withDefault True
+{-| Oracle CPU pace bases (ms) on play phase; non-play uses ~45%.
+-}
+delayMs : Speed -> Phase -> Int
+delayMs speed phase =
+    let
+        base =
+            case speed of
+                Slow ->
+                    950
+
+                Norm ->
+                    560
+
+                Fast ->
+                    240
+    in
+    case phase of
+        Play ->
+            base
+
+        _ ->
+            floor (toFloat base * 0.45)
 
 
-pushLog : String -> List String -> List String
-pushLog line log =
-    List.take 30 (line :: log)
+{-| Oracle `needsTap`: human (non-auto) on Play without pend / bare timer-expire.
+-}
+needsHumanTap : Bool -> Match -> Bool
+needsHumanTap autoplay m =
+    if Match.isOver m then
+        False
+
+    else if not (Match.isPlaying m) then
+        False
+
+    else if Match.pendOwner m /= Nothing then
+        False
+
+    else if Match.timerExpired m && Match.claim m == Nothing then
+        False
+
+    else
+        let
+            i =
+                Match.nextSeat m
+
+            seat =
+                Match.seats m |> List.drop i |> List.head
+        in
+        case seat of
+            Just s ->
+                not s.cpu && not autoplay && s.alive
+
+            Nothing ->
+                False
+
+
+canSchedule : Bool -> Bool -> Bool
+canSchedule paused over =
+    not paused && not over
 
 
 promptFocusId : Mode -> String
 promptFocusId mode =
     case mode of
         Prompting (Swap _) ->
-            (Ui.dialogSpec "prompt-swap-title").focusId
+            (Dialog.dialogSpec "prompt-swap-title").focusId
 
         _ ->
-            (Ui.dialogSpec "prompt-rg-title").focusId
-
-
-hasOverlayVisual : Fx.Overlay -> Bool
-hasOverlayVisual o =
-    o.toast /= Nothing || o.shout /= Nothing || o.take /= Nothing || o.jackpot /= Nothing
-
-
-mergeFxOverlay : Fx.Overlay -> Fx.Overlay -> Fx.Overlay
-mergeFxOverlay incoming current =
-    if not (hasOverlayVisual incoming) then
-        current
-
-    else
-        { toast =
-            case incoming.toast of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.toast
-        , shout =
-            case incoming.shout of
-                Just w ->
-                    Just w
-
-                Nothing ->
-                    current.shout
-        , take =
-            case incoming.take of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.take
-        , jackpot =
-            case incoming.jackpot of
-                Just lv ->
-                    Just lv
-
-                Nothing ->
-                    current.jackpot
-        }
-
-
-overlayClearMs : Speed -> Fx.Overlay -> Int
-overlayClearMs tk overlay =
-    let
-        showMs =
-            max (Fx.tkMs tk).show
-                (if overlay.shout /= Nothing then
-                    1350
-
-                 else
-                    0
-                )
-
-        takeMs =
-            case overlay.take of
-                Just t ->
-                    Fx.scheduleHold tk [ Fx.Take t ]
-
-                Nothing ->
-                    0
-
-        jackpotMs =
-            if overlay.jackpot /= Nothing then
-                2100
-
-            else
-                0
-    in
-    max showMs (max takeMs jackpotMs)
+            (Dialog.dialogSpec "prompt-rg-title").focusId

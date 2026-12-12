@@ -14,7 +14,7 @@ module Online.Session exposing
 
 {-| Online table-room session record + presence policy (host-gone arm/check, join retry).
 
-Distinct from `Local.Session` (match helpers) and `Online.Connection` (network FSM).
+Distinct from `Domain.Deal` / `Copy` match helpers and `Online.Connection` (network FSM).
 Lobby and Table Host/Guest embed `Model`; HostLink/GuestLink call the policy helpers.
 
 -}

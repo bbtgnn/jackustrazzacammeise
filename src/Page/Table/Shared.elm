@@ -1,5 +1,6 @@
 module Page.Table.Shared exposing
-    ( afkCountdownBar
+    ( FxChrome
+    , afkCountdownBar
     , afkModalBar
     , bumpModal
     , bumpShout
@@ -17,14 +18,15 @@ module Page.Table.Shared exposing
 import Anim.Engine.Transition as Transition
 import Anim.Property.Opacity as Opacity
 import Anim.Property.Scale as Scale
+import Copy
 import Domain.Match as Match
+import Fx.Overlay exposing (Overlay)
+import Fx.Timing as Timing
 import Html exposing (Attribute, Html, b, button, div, h2, span, text)
 import Html.Attributes as Attr
 import Html.Events as Events
-import Local.Fx as Fx
-import Local.Session as Session
-import Local.Settings exposing (Speed(..))
-import Local.Ui as Ui
+import Settings exposing (Speed(..))
+import Ui.Dialog exposing (DialogSpec)
 
 
 
@@ -79,7 +81,7 @@ segBool _ label pressed msg =
 -- Dialog / AFK
 
 
-dialogAttrs : Transition.AnimState -> (Transition.AnimMsg -> msg) -> Ui.DialogSpec -> List (Attribute msg)
+dialogAttrs : Transition.AnimState -> (Transition.AnimMsg -> msg) -> DialogSpec -> List (Attribute msg)
 dialogAttrs motion toMotionMsg d =
     [ Attr.class "modal"
     , Attr.attribute "role" d.role
@@ -90,7 +92,7 @@ dialogAttrs motion toMotionMsg d =
         ++ Transition.events toMotionMsg
 
 
-dialogTitle : Ui.DialogSpec -> String -> Html msg
+dialogTitle : DialogSpec -> String -> Html msg
 dialogTitle d label =
     h2 [ Attr.id d.ariaLabelledby, Attr.tabindex -1 ] [ text label ]
 
@@ -104,7 +106,7 @@ afkCountdownBar afkLeft =
         Just left ->
             let
                 f =
-                    Session.afkFraction left (toFloat Match.afkMs)
+                    Copy.afkFraction left (toFloat Match.afkMs)
             in
             b
                 [ Attr.class "tb"
@@ -178,7 +180,7 @@ bumpModal st =
 
 
 type alias FxChrome =
-    { fxOverlay : Fx.Overlay
+    { fxOverlay : Overlay
     , motion : Transition.AnimState
     , reducedMotion : Bool
     , settingsTk : Speed
@@ -268,8 +270,8 @@ sparkNodes chrome =
         fromJackpot =
             case chrome.fxOverlay.jackpot of
                 Just lv ->
-                    if Fx.jackpotParticlesEnabled chrome.reducedMotion then
-                        Just (Fx.jackpotSparkSpec lv)
+                    if Timing.jackpotParticlesEnabled chrome.reducedMotion then
+                        Just (Timing.jackpotSparkSpec lv)
 
                     else
                         Nothing
@@ -280,8 +282,8 @@ sparkNodes chrome =
         fromShout =
             case chrome.fxOverlay.shout of
                 Just w ->
-                    if Fx.sparksEnabled chrome.reducedMotion then
-                        Fx.shoutSparkSpec w
+                    if Timing.sparksEnabled chrome.reducedMotion then
+                        Timing.shoutSparkSpec w
 
                     else
                         Nothing

@@ -40,7 +40,9 @@ module Domain.Match exposing
     , pendSpecial
     , phase
     , prompt
+    , promptSeat
     , seatAlive
+    , seatIsCpu
     , seats
     , timerExpired
     , timerSet
@@ -525,6 +527,28 @@ prompt m =
 
         _ ->
             Nothing
+
+
+promptSeat : Match -> Maybe Int
+promptSeat m =
+    case mode m of
+        Prompting (Regolamento r) ->
+            Just r.seat
+
+        Prompting (Swap sp) ->
+            Just sp.seat
+
+        _ ->
+            Nothing
+
+
+seatIsCpu : Match -> Int -> Bool
+seatIsCpu m i =
+    seats m
+        |> List.drop i
+        |> List.head
+        |> Maybe.map .cpu
+        |> Maybe.withDefault True
 
 
 phase : Match -> Phase

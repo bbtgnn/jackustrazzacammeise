@@ -13,7 +13,6 @@ import App.TableDriver as TableDriver
 import Browser
 import Html exposing (Html, text)
 import Json.Decode as Decode
-import Local.Settings as Settings exposing (Speed)
 import Online.Guest as OnlineGuest
 import Online.Protocol as Protocol
 import Page.Lobby as Lobby
@@ -23,6 +22,7 @@ import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
+import Settings exposing (Speed)
 import Task
 import Time
 

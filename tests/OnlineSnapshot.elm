@@ -3,16 +3,16 @@ module OnlineSnapshot exposing (tests)
 {-| Match→Snapshot projection seam.
 -}
 
+import Domain.Deal as Deal
 import Domain.Match as Match
 import Expect
-import Local.Session as Session
 import Online.Snapshot as Snapshot
 import Test exposing (Test, describe, test)
 
 
 twoHumanMatch : Match.Match
 twoHumanMatch =
-    Session.startMatch
+    Deal.startMatch
         { names = [ "Banco", "Ospite" ]
         , cpus = [ False, False ]
         , dealer = 0

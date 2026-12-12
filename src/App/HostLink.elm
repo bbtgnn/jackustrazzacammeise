@@ -11,10 +11,9 @@ module App.HostLink exposing
 Route crosses `Out` only for the host role. Join-retry policy lives in `Online.Session`.
 -}
 
+import Copy
 import Domain.Match as Match
 import Json.Decode as Decode
-import Local.Session as Session
-import Local.Settings as Settings exposing (Settings)
 import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.Host as Host
 import Online.Protocol as Protocol
@@ -22,6 +21,7 @@ import Online.Session as OnlineSession
 import Page.Lobby as Lobby
 import Page.Table.Host as HostTable
 import Ports
+import Settings exposing (Settings)
 import Task
 import Time
 
@@ -331,7 +331,7 @@ handleAct cfg peer action host0 =
                         , waiting = Match.isWaiting host0.match
                         , next = Match.nextSeat host0.match
                         , waitSeq = host0.waitSeq
-                        , promptSeat = Session.promptSeat host0.match
+                        , promptSeat = Match.promptSeat host0.match
                         }
             in
             case intent of
@@ -376,13 +376,13 @@ handleAct cfg peer action host0 =
                                 host0.bindings
 
                         nm =
-                            Session.seatName host0.match seat
+                            Copy.seatName host0.match seat
 
                         logged =
                             { host0
                                 | bindings = bindings1
                                 , log =
-                                    pushLog
+                                    Copy.pushLog
                                         (if on then
                                             nm ++ ": autoplay attivo."
 
@@ -417,7 +417,7 @@ applyPresence cfg left rejoining host0 =
                         Just out ->
                             { bindings = out.bindings
                             , match = out.match
-                            , logs = pushLog out.log acc.logs
+                            , logs = Copy.pushLog out.log acc.logs
                             , needResolve = acc.needResolve || out.resolvePrompt
                             , needClear = acc.needClear || out.clearWait
                             }
@@ -440,9 +440,9 @@ applyPresence cfg left rejoining host0 =
                         Just out ->
                             let
                                 nm =
-                                    Session.seatName out.match out.seat
+                                    Copy.seatName out.match out.seat
                             in
-                            ( out.bindings, out.match, pushLog (nm ++ " è tornato al tavolo.") logs )
+                            ( out.bindings, out.match, Copy.pushLog (nm ++ " è tornato al tavolo.") logs )
                 )
                 ( afterLeft.bindings, afterLeft.match, afterLeft.logs )
                 rejoining
@@ -518,8 +518,3 @@ sessionFromLobby l =
 displayName : Settings -> String
 displayName settings =
     Conn.trimDisplayName settings.oname
-
-
-pushLog : String -> List String -> List String
-pushLog line log =
-    List.take 30 (line :: log)

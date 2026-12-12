@@ -25,13 +25,12 @@ Pure play loop is `begin`/`rematch`/`step` + Effect (test seam); `update` maps E
 
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
+import Copy
+import Domain.Deal as Deal
 import Domain.Match as Match exposing (Match)
+import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html)
 import Json.Encode as Encode
-import Local.Fx as Fx
-import Local.Session as Session
-import Local.Settings as Settings exposing (Settings, Speed)
-import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection)
 import Online.Host as Host
 import Online.Protocol as Protocol
@@ -41,8 +40,10 @@ import Page.Table.Felt as Felt
 import Page.Table.Pacing as Pacing
 import Ports
 import Process
+import Settings exposing (Settings, Speed)
 import Task
 import Time
+import Ui.Dialog as Dialog
 
 
 type alias Session =
@@ -58,7 +59,7 @@ type alias Model =
     , scheduleLeft : Maybe Float
     , afkLeft : Maybe Float
     , winnerName : Maybe String
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , fxGen : Int
     , slapId : Maybe Int
     , log : List String
@@ -160,7 +161,7 @@ withMatch m =
         , scheduleLeft = Nothing
         , afkLeft = Nothing
         , winnerName = Nothing
-        , fxOverlay = Fx.emptyOverlay
+        , fxOverlay = Overlay.emptyOverlay
         , fxGen = 0
         , slapId = Nothing
         , log = []
@@ -236,13 +237,13 @@ dealMatch deal session bindings cpuFill =
             modBy 2147483647 (deal.seed * 1103515245 + 12345)
 
         deck =
-            Session.shuffleDeck seed1 Match.buildDeck
+            Deal.shuffleDeck seed1 Match.buildDeck
 
         dealer =
             modBy (max 1 n) seed1
 
         m0 =
-            Session.startMatch
+            Deal.startMatch
                 { names = List.map .name plans
                 , cpus = List.map .cpu plans
                 , dealer = dealer
@@ -254,10 +255,10 @@ dealMatch deal session bindings cpuFill =
             "e" ++ String.fromInt seed1
 
         dealerName =
-            Session.seatName m0 dealer
+            Copy.seatName m0 dealer
 
         nextName =
-            Session.seatName m0 (Match.nextSeat m0)
+            Copy.seatName m0 (Match.nextSeat m0)
 
         centerN =
             List.length (Match.center m0)
@@ -286,7 +287,7 @@ dealMatch deal session bindings cpuFill =
                 , scheduleLeft = Just 900
                 , afkLeft = Nothing
                 , winnerName = Nothing
-                , fxOverlay = Fx.emptyOverlay
+                , fxOverlay = Overlay.emptyOverlay
                 , fxGen = deal.fxGen
                 , slapId = Nothing
                 , log = logs
@@ -343,7 +344,7 @@ step msg cfg model =
                 ( model, [] )
 
             else
-                ( { model | fxOverlay = Fx.emptyOverlay }, [] )
+                ( { model | fxOverlay = Overlay.emptyOverlay }, [] )
 
         AutoKick ->
             autoKick cfg model
@@ -355,14 +356,14 @@ step msg cfg model =
             let
                 ( model1, effects ) =
                     if model.paused then
-                        ( { model | menuOpen = True }, [ Focus (Ui.dialogSpec "pause-title").focusId ] )
+                        ( { model | menuOpen = True }, [ Focus (Dialog.dialogSpec "pause-title").focusId ] )
 
                     else
                         let
                             ( m2, fx ) =
                                 pauseNow pauseSeat model
                         in
-                        ( { m2 | menuOpen = True }, Focus (Ui.dialogSpec "pause-title").focusId :: fx )
+                        ( { m2 | menuOpen = True }, Focus (Dialog.dialogSpec "pause-title").focusId :: fx )
             in
             ( model1, effects )
 
@@ -519,9 +520,9 @@ autoKick cfg model =
             model.match
 
         promptI =
-            Maybe.withDefault -1 (Session.promptSeat m)
+            Maybe.withDefault -1 (Match.promptSeat m)
     in
-    if Match.isPrompting m && not (seatIsCpu m promptI) && cfg.autoForSeat promptI then
+    if Match.isPrompting m && not (Match.seatIsCpu m promptI) && cfg.autoForSeat promptI then
         afterMatch cfg model (Match.autoResolve m) True
 
     else if Match.isWaiting m && cfg.autoForSeat (Match.nextSeat m) then
@@ -573,7 +574,7 @@ pauseNow pauseSeat model =
             | paused = True
             , afkLeft = Just (toFloat Match.afkMs)
             , pauseSeat = pauseSeat
-            , log = pushLog "Pausa (max 10 secondi)." model.log
+            , log = Copy.pushLog "Pausa (max 10 secondi)." model.log
           }
         , [ Broadcast ]
         )
@@ -714,23 +715,6 @@ applyOutcome model outcome =
 
 
 -- HELPERS
-
-
-seatIsCpu : Match -> Int -> Bool
-seatIsCpu m i =
-    Match.seats m
-        |> List.drop i
-        |> List.head
-        |> Maybe.map .cpu
-        |> Maybe.withDefault True
-
-
-pushLog : String -> List String -> List String
-pushLog line log =
-    List.take 30 (line :: log)
-
-
-
 -- VIEW
 
 

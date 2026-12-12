@@ -26,10 +26,9 @@ Match→Snapshot projection lives in Online.Snapshot.
 -}
 
 import Domain.Match as Match exposing (Match)
+import Fx
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
-import Local.Fx as Fx
-import Local.Session as Session
 import Online.Connection as Conn
 import Online.Protocol as Protocol exposing (Action(..), FxEvent(..), Snapshot)
 
@@ -157,7 +156,7 @@ seatLeft peerId bindings m =
                     updateBinding i (\b -> { b | away = True }) bindings
 
                 resolvePrompt =
-                    Session.promptSeat m1 == Just i
+                    Match.promptSeat m1 == Just i
 
                 clearWait =
                     Match.isWaiting m1 && Match.nextSeat m1 == i

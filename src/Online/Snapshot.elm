@@ -7,8 +7,8 @@ module Online.Snapshot exposing
 Wire encode/decode/trim stay in Online.Protocol; emit wrappers stay in Online.Host.
 -}
 
+import Copy
 import Domain.Match as Match exposing (Match)
-import Local.Session as Session
 import Online.Protocol as Protocol exposing (FxEvent, Snapshot)
 
 
@@ -90,7 +90,7 @@ makeSnapshot inp =
                     |> List.map cardArr
             , cn = List.length (Match.center m)
             , bu = Match.burned m
-            , cl = Session.claimBanner m
+            , cl = Copy.claimBanner m
             , hot =
                 Match.claim m
                     /= Nothing
@@ -116,7 +116,7 @@ makeSnapshot inp =
             , pa = inp.paused
             , pz =
                 if inp.paused && inp.pauseSeat >= 0 then
-                    Session.seatName m inp.pauseSeat
+                    Copy.seatName m inp.pauseSeat
 
                 else
                     ""
@@ -179,7 +179,7 @@ waitSub m =
         case Match.claim m of
             Just c ->
                 if c.owner /= Match.nextSeat m then
-                    "Paghi " ++ claimName c.kind ++ " di " ++ Session.seatName m c.owner
+                    "Paghi " ++ claimName c.kind ++ " di " ++ Copy.seatName m c.owner
 
                 else
                     ""
@@ -255,7 +255,7 @@ promptView m pr =
             Protocol.PromptSwap
                 { seat = sp.seat
                 , el = sp.eligible
-                , ex = List.map (Session.seatName m) sp.exempt
+                , ex = List.map (Copy.seatName m) sp.exempt
                 }
 
         Match.Regolamento r ->
@@ -293,7 +293,7 @@ promptView m pr =
                     in
                     Protocol.PromptReg
                         { base
-                            | tn = Just (Session.seatName m t)
+                            | tn = Just (Copy.seatName m t)
                             , tc = Just (Maybe.map (List.length << .deck) tSeat |> Maybe.withDefault 0)
                             , left = Just r.left
                             , got = Just (List.length r.drawn)
@@ -307,7 +307,7 @@ promptView m pr =
                             | cards =
                                 List.map
                                     (\d ->
-                                        ( cardArr d.card, Session.seatName m d.from )
+                                        ( cardArr d.card, Copy.seatName m d.from )
                                     )
                                     r.drawn
                         }
@@ -333,7 +333,7 @@ countdownView inp =
             }
 
     else
-        case Session.promptSeat inp.match of
+        case Match.promptSeat inp.match of
             Just seat ->
                 Just
                     { k = "p" ++ String.fromInt seat

@@ -25,9 +25,8 @@ import Anim.Engine.Transition as Transition
 import App.Env exposing (Env)
 import App.Screen as Screen exposing (Root)
 import Domain.Match as Match
+import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html)
-import Local.Fx as Fx
-import Local.Settings as Settings exposing (Speed)
 import Online.Connection as Conn
 import Online.Guest as OnlineGuest
 import Online.Protocol as Protocol
@@ -37,6 +36,7 @@ import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Page.Table.Shared as Shared
 import Ports
+import Settings exposing (Speed)
 
 
 localConfig : Root -> LocalTable.Config
@@ -202,7 +202,7 @@ applyGuest model prev guest1 cmd toMsg =
                     False
 
         prevOverlay =
-            Maybe.map .fxOverlay prev |> Maybe.withDefault Fx.emptyOverlay
+            Maybe.map .fxOverlay prev |> Maybe.withDefault Overlay.emptyOverlay
 
         overlay =
             guest1.fxOverlay
@@ -265,17 +265,17 @@ applyGuest model prev guest1 cmd toMsg =
 
 bumpMotion :
     Env
-    -> Maybe { a | fxOverlay : Fx.Overlay, menuOpen : Bool }
+    -> Maybe { a | fxOverlay : Overlay, menuOpen : Bool }
     -> Maybe Match.Match
     -> Match.Match
-    -> Fx.Overlay
+    -> Overlay
     -> Bool
     -> Bool
     -> Env
 bumpMotion env prev prevMatch match overlay menuOpen over =
     let
         prevOverlay =
-            Maybe.map .fxOverlay prev |> Maybe.withDefault Fx.emptyOverlay
+            Maybe.map .fxOverlay prev |> Maybe.withDefault Overlay.emptyOverlay
 
         prevPrompt =
             Maybe.andThen Match.prompt prevMatch

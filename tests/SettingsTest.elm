@@ -1,14 +1,14 @@
-module SettingsCodec exposing (tests)
+module SettingsTest exposing (tests)
 
 import Expect
 import Json.Decode as Decode
-import Local.Settings as Settings exposing (Speed(..))
+import Settings exposing (Speed(..))
 import Test exposing (Test, describe, test)
 
 
 tests : Test
 tests =
-    describe "Local.Settings codec (jusc-setup-v1)"
+    describe "Settings codec (jusc-setup-v1)"
         [ test "defaults match oracle starter roster shape" <|
             \_ ->
                 let

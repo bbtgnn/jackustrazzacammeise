@@ -25,11 +25,11 @@ Pure loop is `apply`/`step` + Effect; `update` maps EmitAct/Media → Cmd.
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
 import Browser.Events
+import Fx
+import Fx.Media as Media
+import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html, text)
 import Json.Encode as Encode
-import Local.Fx as Fx
-import Local.Settings exposing (Settings, Speed)
-import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection)
 import Online.Guest as Guest
 import Online.Protocol as Protocol
@@ -37,7 +37,9 @@ import Online.Session as OnlineSession
 import Page.Table.Felt as Felt
 import Ports
 import Process
+import Settings exposing (Settings)
 import Task
+import Ui.Dialog as Dialog
 
 
 type alias Session =
@@ -46,7 +48,7 @@ type alias Session =
 
 type alias Model =
     { guest : Guest.GuestState
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , fxGen : Int
     , slapId : Maybe Int
     , winnerName : Maybe String
@@ -122,7 +124,7 @@ emptyModel : Model
 emptyModel =
     withSession idleSession
         { guest = Guest.init
-        , fxOverlay = Fx.emptyOverlay
+        , fxOverlay = Overlay.emptyOverlay
         , fxGen = 0
         , slapId = Nothing
         , winnerName = Nothing
@@ -227,7 +229,7 @@ step msg cfg model =
                 ( model, [] )
 
             else
-                ( { model | fxOverlay = Fx.emptyOverlay }, [] )
+                ( { model | fxOverlay = Overlay.emptyOverlay }, [] )
 
         PauseMenu ->
             if model.guest.snap == Nothing then
@@ -235,7 +237,7 @@ step msg cfg model =
 
             else
                 ( { model | menuOpen = True }
-                , [ Focus (Ui.dialogSpec "pause-title").focusId ]
+                , [ Focus (Dialog.dialogSpec "pause-title").focusId ]
                 )
 
         Resume ->
@@ -352,26 +354,26 @@ foldAccepted snap cfg model =
             fxFromProtocol snap.fx
 
         gated =
-            Fx.gateSound cfg.settings.sound localFx
+            Media.gateSound cfg.settings.sound localFx
 
         overlay =
-            Fx.overlayFrom localFx
+            Overlay.overlayFrom localFx
 
         gen =
-            if hasOverlayVisual overlay then
+            if Overlay.hasOverlayVisual overlay then
                 model.fxGen + 1
 
             else
                 model.fxGen
 
         clearMs =
-            overlayClearMs cfg.settings.tk overlay
+            Overlay.overlayClearMs cfg.settings.tk overlay
 
         nextOverlay =
-            mergeFxOverlay overlay model.fxOverlay
+            Overlay.mergeFxOverlay overlay model.fxOverlay
 
         media =
-            Fx.mediaCmds gated
+            Media.mediaCmds gated
 
         mediaEffects =
             if List.isEmpty media then
@@ -381,7 +383,7 @@ foldAccepted snap cfg model =
                 [ Media media ]
 
         clearEffects =
-            if hasOverlayVisual overlay then
+            if Overlay.hasOverlayVisual overlay then
                 [ SleepClearFx gen clearMs ]
 
             else
@@ -454,78 +456,6 @@ fxFromProtocol =
                 Protocol.UnknownFx _ ->
                     Nothing
         )
-
-
-hasOverlayVisual : Fx.Overlay -> Bool
-hasOverlayVisual o =
-    o.toast /= Nothing || o.shout /= Nothing || o.take /= Nothing || o.jackpot /= Nothing
-
-
-mergeFxOverlay : Fx.Overlay -> Fx.Overlay -> Fx.Overlay
-mergeFxOverlay incoming current =
-    if not (hasOverlayVisual incoming) then
-        current
-
-    else
-        { toast =
-            case incoming.toast of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.toast
-        , shout =
-            case incoming.shout of
-                Just w ->
-                    Just w
-
-                Nothing ->
-                    current.shout
-        , take =
-            case incoming.take of
-                Just t ->
-                    Just t
-
-                Nothing ->
-                    current.take
-        , jackpot =
-            case incoming.jackpot of
-                Just lv ->
-                    Just lv
-
-                Nothing ->
-                    current.jackpot
-        }
-
-
-overlayClearMs : Speed -> Fx.Overlay -> Int
-overlayClearMs tk overlay =
-    let
-        showMs =
-            max (Fx.tkMs tk).show
-                (if overlay.shout /= Nothing then
-                    1350
-
-                 else
-                    0
-                )
-
-        takeMs =
-            case overlay.take of
-                Just t ->
-                    Fx.scheduleHold tk [ Fx.Take t ]
-
-                Nothing ->
-                    0
-
-        jackpotMs =
-            if overlay.jackpot /= Nothing then
-                2100
-
-            else
-                0
-    in
-    max showMs (max takeMs jackpotMs)
 
 
 

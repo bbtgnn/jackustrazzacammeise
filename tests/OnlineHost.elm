@@ -3,11 +3,11 @@ module OnlineHost exposing (tests)
 {-| Seam 3: seat binding / leave-rejoin + Host act mapping + lobby/rematch plans.
 -}
 
+import Domain.Deal as Deal
 import Domain.Match as Match
 import Expect
 import Json.Decode as Decode
 import Json.Encode as Encode
-import Local.Session as Session
 import Online.Host as Host
 import Online.Protocol as Protocol exposing (Action(..))
 import Online.Snapshot as Snapshot
@@ -16,7 +16,7 @@ import Test exposing (Test, describe, test)
 
 twoHumanMatch : Match.Match
 twoHumanMatch =
-    Session.startMatch
+    Deal.startMatch
         { names = [ "Banco", "Ospite" ]
         , cpus = [ False, False ]
         , dealer = 0

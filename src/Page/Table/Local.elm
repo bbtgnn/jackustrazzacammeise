@@ -19,18 +19,20 @@ Pure play loop is `begin`/`step` + Effect (test seam); `update`/`effectsToCmd` m
 
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
+import Copy
+import Domain.Deal as Deal
 import Domain.Match as Match exposing (Match)
+import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html)
 import Json.Encode as Encode
-import Local.Fx as Fx
-import Local.Session as Session
-import Local.Settings exposing (Settings, Speed)
-import Local.Ui as Ui
 import Page.Table.Felt as Felt
 import Page.Table.Pacing as Pacing
 import Ports
 import Process
+import Settings exposing (Settings, Speed)
 import Task
+import Ui.Dialog as Dialog
+import Ui.Focus as FocusIds
 
 
 
@@ -47,7 +49,7 @@ type alias Model =
     , afkLeft : Maybe Float
     , swapSel : Maybe Int
     , winnerName : Maybe String
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , fxGen : Int
     , slapId : Maybe Int
     , log : List String
@@ -87,7 +89,7 @@ withMatch m =
     , afkLeft = Nothing
     , swapSel = Nothing
     , winnerName = Nothing
-    , fxOverlay = Fx.emptyOverlay
+    , fxOverlay = Overlay.emptyOverlay
     , fxGen = 0
     , slapId = Nothing
     , log = []
@@ -139,7 +141,7 @@ begin cfg seed =
             modBy 2147483647 (seed * 1103515245 + 12345)
 
         deck =
-            Session.shuffleDeck seed1 Match.buildDeck
+            Deal.shuffleDeck seed1 Match.buildDeck
 
         dealer =
             modBy n seed1
@@ -160,7 +162,7 @@ begin cfg seed =
                 players
 
         m0 =
-            Session.startMatch
+            Deal.startMatch
                 { names = names
                 , cpus = List.map .cpu players
                 , dealer = dealer
@@ -169,10 +171,10 @@ begin cfg seed =
                 }
 
         dealerName =
-            Session.seatName m0 dealer
+            Copy.seatName m0 dealer
 
         nextName =
-            Session.seatName m0 (Match.nextSeat m0)
+            Copy.seatName m0 (Match.nextSeat m0)
 
         centerN =
             List.length (Match.center m0)
@@ -201,7 +203,7 @@ begin cfg seed =
             , afkLeft = Nothing
             , swapSel = Nothing
             , winnerName = Nothing
-            , fxOverlay = Fx.emptyOverlay
+            , fxOverlay = Overlay.emptyOverlay
             , fxGen = 0
             , slapId = Nothing
             , log = logs
@@ -238,7 +240,7 @@ step msg cfg model =
                 ( model, [] )
 
             else
-                ( { model | fxOverlay = Fx.emptyOverlay }, [] )
+                ( { model | fxOverlay = Overlay.emptyOverlay }, [] )
 
         AutoKick ->
             autoKick cfg model
@@ -324,7 +326,7 @@ pauseMenu model =
 
     else if model.paused then
         ( { model | menuOpen = True }
-        , [ Focus (Ui.dialogSpec "pause-title").focusId ]
+        , [ Focus (Dialog.dialogSpec "pause-title").focusId ]
         )
 
     else
@@ -332,9 +334,9 @@ pauseMenu model =
             | paused = True
             , menuOpen = True
             , afkLeft = Just (toFloat Match.afkMs)
-            , log = pushLog "Pausa (max 10 secondi)." model.log
+            , log = Copy.pushLog "Pausa (max 10 secondi)." model.log
           }
-        , [ Focus (Ui.dialogSpec "pause-title").focusId ]
+        , [ Focus (Dialog.dialogSpec "pause-title").focusId ]
         )
 
 
@@ -363,9 +365,9 @@ autoKick cfg model =
             model.match
 
         promptI =
-            Maybe.withDefault -1 (Session.promptSeat m)
+            Maybe.withDefault -1 (Match.promptSeat m)
     in
-    if Match.isPrompting m && not (seatIsCpu m promptI) && cfg.autoForSeat promptI then
+    if Match.isPrompting m && not (Match.seatIsCpu m promptI) && cfg.autoForSeat promptI then
         afterMatch cfg model (Match.autoResolve m) True
 
     else if Match.isWaiting m && cfg.autoForSeat (Match.nextSeat m) then
@@ -415,7 +417,7 @@ resumePlay auto cfg model =
 
         focusRestore =
             if model.paused && not model1.paused then
-                [ Focus Ui.pauseFocusRestore ]
+                [ Focus FocusIds.pauseFocusRestore ]
 
             else
                 []
@@ -562,17 +564,3 @@ feltConfig cfg =
 
 
 -- HELPERS
-
-
-seatIsCpu : Match -> Int -> Bool
-seatIsCpu m i =
-    Match.seats m
-        |> List.drop i
-        |> List.head
-        |> Maybe.map .cpu
-        |> Maybe.withDefault True
-
-
-pushLog : String -> List String -> List String
-pushLog line log =
-    List.take 30 (line :: log)

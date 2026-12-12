@@ -1,8 +1,6 @@
-module Local.Ui exposing
+module Ui.Dialog exposing
     ( DialogSpec
     , dialogSpec
-    , pauseFocusRestore
-    , promptFocusRestore
     , regBackLabel
     , swapDeckLabel
     )
@@ -43,17 +41,3 @@ regBackLabel idx =
 swapDeckLabel : String -> String
 swapDeckLabel seat =
     "Scambia mazzo di " ++ seat
-
-
-{-| Restore focus to the pause control when the pause dialog closes.
--}
-pauseFocusRestore : String
-pauseFocusRestore =
-    "pause"
-
-
-{-| Restore focus to the act button when a Prompt dialog closes.
--}
-promptFocusRestore : String
-promptFocusRestore =
-    "act"

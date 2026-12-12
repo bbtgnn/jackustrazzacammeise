@@ -2,11 +2,11 @@ module OnlineHostTable exposing (tests)
 
 import Domain.Match as Match exposing (Answer(..), RegStage(..))
 import Expect
-import Local.Fx as Fx
-import Local.Settings as Settings
+import Fx.Overlay as Overlay
 import Online.Connection as Conn
 import Online.Host as Host
 import Page.Table.Host as HostTable
+import Settings
 import Test exposing (Test, describe, test)
 
 
@@ -37,7 +37,7 @@ beginTests =
                     , \_ -> Expect.equal False model.paused
                     , \_ -> Expect.equal Nothing model.afkLeft
                     , \_ -> Expect.equal Nothing model.winnerName
-                    , \_ -> Expect.equal Fx.emptyOverlay model.fxOverlay
+                    , \_ -> Expect.equal Overlay.emptyOverlay model.fxOverlay
                     , \_ -> Expect.equal (toFloat (Match.timerSet model.match)) model.tLeft
                     , \_ -> Expect.equal (baseDeal.scheduleId + 1) model.scheduleId
                     , \_ -> Expect.equal 0 model.seq

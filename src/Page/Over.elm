@@ -25,11 +25,10 @@ full Local/Host/Guest Table models.
 
 import Anim.Engine.Transition as Transition
 import Domain.Match as Match
+import Fx.Overlay exposing (Overlay)
 import Html exposing (Html, button, div, h2, li, main_, ol, p, text)
 import Html.Attributes as Attr
 import Html.Events as Events
-import Local.Fx as Fx
-import Local.Settings exposing (Speed)
 import Online.Host as Host
 import Online.Protocol exposing (Snapshot)
 import Online.Session as OnlineSession
@@ -38,6 +37,7 @@ import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Page.Table.Shared as Shared
+import Settings exposing (Speed)
 
 
 
@@ -47,7 +47,7 @@ import Page.Table.Shared as Shared
 type alias LocalResult =
     { winnerName : Maybe String
     , match : Match.Match
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     }
 
 
@@ -65,7 +65,7 @@ type alias RematchSeed =
 type alias HostResult =
     { winnerName : Maybe String
     , match : Match.Match
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , rematch : RematchSeed
     }
 
@@ -73,7 +73,7 @@ type alias HostResult =
 type alias GuestResult =
     { winnerName : Maybe String
     , snap : Maybe Snapshot
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , session : OnlineSession.Model
     }
 
@@ -249,7 +249,7 @@ viewMatch :
         , match : Maybe Match.Match
         , showRematch : Bool
         , mode : Setup.Mode
-        , fxOverlay : Fx.Overlay
+        , fxOverlay : Overlay
         }
     -> Html msg
 viewMatch cfg state =

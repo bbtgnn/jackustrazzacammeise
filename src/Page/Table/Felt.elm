@@ -13,17 +13,18 @@ Match and Snapshot project inside; adapters only supply chrome inputs + Config m
 -}
 
 import Anim.Engine.Transition as Transition
+import Copy
 import Domain.Match as Match exposing (Match, Prompt(..), RegStage(..))
+import Fx.Overlay exposing (Overlay)
+import Fx.Timing as Timing
 import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
 import Html.Attributes as Attr
 import Html.Events as Events
-import Local.Fx as Fx
-import Local.Session as Session
-import Local.Settings exposing (Settings, Speed)
-import Local.Ui as Ui
 import Online.Guest as Guest
 import Online.Protocol as Protocol
 import Page.Table.Shared as Shared
+import Settings exposing (Settings, Speed)
+import Ui.Dialog as Dialog
 
 
 
@@ -51,7 +52,7 @@ type alias State =
     , actCount : String
     , actShowAfk : Bool
     , afkLeft : Maybe Float
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , prompt : Maybe PromptChrome
     , pause : PauseChrome
     , netNote : Maybe String
@@ -143,7 +144,7 @@ type alias MatchChrome =
     , paused : Bool
     , menuOpen : Bool
     , swapSel : Maybe Int
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , autoForSeat : Int -> Bool
     }
 
@@ -172,7 +173,7 @@ fromMatch chrome =
             Match.isWaiting m
 
         claim =
-            Session.claimBanner m
+            Copy.claimBanner m
 
         pile =
             Match.center m
@@ -189,7 +190,7 @@ fromMatch chrome =
             "0:00"
 
         else
-            Session.formatTimer (floor chrome.tLeft)
+            Copy.formatTimer (floor chrome.tLeft)
     , timerLow = chrome.tLeft <= 30 && not (Match.timerExpired m)
     , discardX = Match.discardX m
     , seats =
@@ -238,7 +239,7 @@ fromMatch chrome =
     }
 
 
-seatFromMatch : Match -> Int -> Int -> Match.Seat -> Maybe Int -> Bool -> Fx.Overlay -> SeatChip
+seatFromMatch : Match -> Int -> Int -> Match.Seat -> Maybe Int -> Bool -> Overlay -> SeatChip
 seatFromMatch m turn i seat afkSeat waiting fxOverlay =
     let
         alive =
@@ -290,7 +291,7 @@ afkSeatIndex afkLeft paused waiting m =
                 Just (Match.nextSeat m)
 
             else
-                Session.promptSeat m
+                Match.promptSeat m
 
 
 matchActTitle : Match -> Bool -> String
@@ -299,7 +300,7 @@ matchActTitle m waiting =
         "Partita finita"
 
     else if waiting then
-        "Tocca a " ++ Session.seatName m (Match.nextSeat m)
+        "Tocca a " ++ Copy.seatName m (Match.nextSeat m)
 
     else
         case Match.mode m of
@@ -310,10 +311,10 @@ matchActTitle m waiting =
                 "Scarti del Jack Rosso"
 
             Match.Playing ->
-                "Turno di " ++ Session.seatName m (Match.nextSeat m)
+                "Turno di " ++ Copy.seatName m (Match.nextSeat m)
 
             Match.Prompting _ ->
-                "Turno di " ++ Session.seatName m (Match.nextSeat m)
+                "Turno di " ++ Copy.seatName m (Match.nextSeat m)
 
 
 matchActSubtitle : Match -> String
@@ -323,7 +324,7 @@ matchActSubtitle m =
             Match.nextSeat m
 
         cpu =
-            seatIsCpu m i
+            Match.seatIsCpu m i
     in
     if Match.isPrompting m then
         "Si aspetta una scelta…"
@@ -333,15 +334,6 @@ matchActSubtitle m =
 
     else
         "Aspettiamo che scarti…"
-
-
-seatIsCpu : Match -> Int -> Bool
-seatIsCpu m i =
-    Match.seats m
-        |> List.drop i
-        |> List.head
-        |> Maybe.map .cpu
-        |> Maybe.withDefault True
 
 
 matchPrompt : MatchChrome -> Maybe PromptChrome
@@ -354,10 +346,10 @@ matchPrompt chrome =
         Match.Prompting prompt ->
             let
                 seat =
-                    Maybe.withDefault -1 (Session.promptSeat m)
+                    Maybe.withDefault -1 (Match.promptSeat m)
 
                 human =
-                    not (seatIsCpu m seat) && not (chrome.autoForSeat seat)
+                    not (Match.seatIsCpu m seat) && not (chrome.autoForSeat seat)
             in
             if not human || chrome.paused then
                 Nothing
@@ -380,7 +372,7 @@ matchPrompt chrome =
                                 in
                                 Just
                                     (ChromeRegPick
-                                        { targetName = Session.seatName m t
+                                        { targetName = Copy.seatName m t
                                         , leftLabel = " (" ++ String.fromInt r.left ++ " rimaste)"
                                         , deckLen = deckLen
                                         , showAfk = True
@@ -394,7 +386,7 @@ matchPrompt chrome =
                                             List.map
                                                 (\drawn ->
                                                     ( cardFromMatch drawn.card
-                                                    , Session.seatName m drawn.from
+                                                    , Copy.seatName m drawn.from
                                                     )
                                                 )
                                                 r.drawn
@@ -409,7 +401,7 @@ matchPrompt chrome =
                                     List.map
                                         (\j ->
                                             { index = j
-                                            , name = Session.seatName m j
+                                            , name = Copy.seatName m j
                                             , count =
                                                 Match.seats m
                                                     |> List.drop j
@@ -443,7 +435,7 @@ type alias SnapshotChrome =
     , slapId : Maybe Int
     , menuOpen : Bool
     , swapSel : Maybe Int
-    , fxOverlay : Fx.Overlay
+    , fxOverlay : Overlay
     , netNote : String
     }
 
@@ -471,7 +463,7 @@ fromSnapshot chrome =
             "0:00"
 
         else
-            Session.formatTimer (floor chrome.displayTl)
+            Copy.formatTimer (floor chrome.displayTl)
     , timerLow = chrome.displayTl <= 30 && not snap.ov
     , discardX = snap.x
     , seats =
@@ -520,7 +512,7 @@ fromSnapshot chrome =
     }
 
 
-seatFromSnapshot : Protocol.Snapshot -> Int -> Int -> String -> Int -> Protocol.SeatView -> Fx.Overlay -> SeatChip
+seatFromSnapshot : Protocol.Snapshot -> Int -> Int -> String -> Int -> Protocol.SeatView -> Overlay -> SeatChip
 seatFromSnapshot snap _ _ meId i seat fxOverlay =
     let
         alive =
@@ -558,7 +550,7 @@ seatFromSnapshot snap _ _ meId i seat fxOverlay =
     }
 
 
-takeAt : Int -> Fx.Overlay -> ( Bool, Int )
+takeAt : Int -> Overlay -> ( Bool, Int )
 takeAt i fxOverlay =
     case fxOverlay.take of
         Just t ->
@@ -878,7 +870,7 @@ viewSeatChip : Config msg -> Int -> Int -> Maybe Float -> Int -> SeatChip -> Htm
 viewSeatChip cfg n me afkLeft i seat =
     let
         pos =
-            Fx.seatPct n me i
+            Timing.seatPct n me i
     in
     div
         ([ Attr.classList
@@ -938,7 +930,7 @@ viewPrompt cfg state =
         Just (ChromeRegPick spec) ->
             let
                 d =
-                    Ui.dialogSpec "prompt-rg-title"
+                    Dialog.dialogSpec "prompt-rg-title"
             in
             div [ Attr.class "ov" ]
                 [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
@@ -958,7 +950,7 @@ viewPrompt cfg state =
                                         button
                                             [ Attr.type_ "button"
                                             , Attr.class "bk"
-                                            , Attr.attribute "aria-label" (Ui.regBackLabel idx)
+                                            , Attr.attribute "aria-label" (Dialog.regBackLabel idx)
                                             , Events.onClick (cfg.onPickTarget idx)
                                             ]
                                             [ small [] [ text (String.fromInt (idx + 1)) ] ]
@@ -971,7 +963,7 @@ viewPrompt cfg state =
         Just (ChromeRegPlay spec) ->
             let
                 d =
-                    Ui.dialogSpec "prompt-rg-title"
+                    Dialog.dialogSpec "prompt-rg-title"
             in
             div [ Attr.class "ov" ]
                 [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
@@ -1005,7 +997,7 @@ viewPrompt cfg state =
         Just (ChromeSwap spec) ->
             let
                 d =
-                    Ui.dialogSpec "prompt-swap-title"
+                    Dialog.dialogSpec "prompt-swap-title"
             in
             div [ Attr.class "ov" ]
                 [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
@@ -1026,7 +1018,7 @@ viewPrompt cfg state =
                                 button
                                     [ Attr.type_ "button"
                                     , Attr.classList [ ( "swb", True ), ( "sel", selected ) ]
-                                    , Attr.attribute "aria-label" (Ui.swapDeckLabel j.name)
+                                    , Attr.attribute "aria-label" (Dialog.swapDeckLabel j.name)
                                     , Attr.attribute "aria-pressed"
                                         (if selected then
                                             "true"
@@ -1061,7 +1053,7 @@ viewPause cfg state =
         HostLocalPause ->
             let
                 d =
-                    Ui.dialogSpec "pause-title"
+                    Dialog.dialogSpec "pause-title"
             in
             div [ Attr.class "ov" ]
                 [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
@@ -1096,7 +1088,7 @@ viewPause cfg state =
         GuestPaused g ->
             let
                 d =
-                    Ui.dialogSpec "pause-title"
+                    Dialog.dialogSpec "pause-title"
             in
             div [ Attr.class "ov" ]
                 [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
@@ -1118,7 +1110,7 @@ viewPause cfg state =
         GuestMenu g ->
             let
                 d =
-                    Ui.dialogSpec "pause-title"
+                    Dialog.dialogSpec "pause-title"
             in
             div [ Attr.class "ov" ]
                 [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
@@ -1172,31 +1164,23 @@ viewPause cfg state =
 -- CARDS / FLY (felt-local; was Shared)
 
 
-type alias FxChrome =
-    { fxOverlay : Fx.Overlay
-    , motion : Transition.AnimState
-    , reducedMotion : Bool
-    , settingsTk : Speed
-    }
-
-
-takeFlyNodes : FxChrome -> Int -> Int -> List (Html msg)
+takeFlyNodes : Shared.FxChrome -> Int -> Int -> List (Html msg)
 takeFlyNodes chrome n me =
     case chrome.fxOverlay.take of
         Nothing ->
             []
 
         Just t ->
-            if not (Fx.takeFlyEnabled chrome.reducedMotion) then
+            if not (Timing.takeFlyEnabled chrome.reducedMotion) then
                 []
 
             else
                 let
                     target =
-                        Fx.seatPct n me t.owner
+                        Timing.seatPct n me t.owner
 
                     flyMs =
-                        (Fx.tkMs chrome.settingsTk).fly
+                        (Timing.tkMs chrome.settingsTk).fly
 
                     count =
                         min 8 (max 1 t.n)
