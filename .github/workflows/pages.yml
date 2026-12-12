@@ -3,7 +3,7 @@ name: Deploy GitHub Pages
 on:
   push:
     branches:
-      - coord/elm-rebuild
+      - main
   workflow_dispatch:
 
 permissions:
@@ -22,20 +22,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-
-      - name: Install tooling
-        run: npm ci
-
-      - name: Build Elm app
+      - name: Stage static site
         run: |
           mkdir -p dist
-          npx elm make src/Main.elm --optimize --output=dist/elm.js
-          cp public/index.html dist/index.html
+          cp index.html dist/index.html
+          cp LEGGIMI.txt dist/LEGGIMI.txt
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
