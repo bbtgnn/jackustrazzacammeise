@@ -1,0 +1,21 @@
+{
+  "extends": ["@loom/preset-default", "./brand.json", "./density.json"],
+  "components": {
+    "button": {
+      "base": {
+        "root": {
+          "borderRadius": "{radius.md}"
+        }
+      },
+      "variants": {
+        "intent": {
+          "ghost": {
+            "root": {
+              "background": "transparent"
+            }
+          }
+        }
+      }
+    }
+  }
+}

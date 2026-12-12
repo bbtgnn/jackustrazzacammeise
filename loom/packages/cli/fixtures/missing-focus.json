@@ -1,0 +1,18 @@
+{
+  "tokens": {
+    "color": {
+      "fg": { "$type": "color", "$value": "oklch(0.2 0 0)" },
+      "bg": { "$type": "color", "$value": "oklch(0.95 0 0)" }
+    }
+  },
+  "components": {
+    "button": {
+      "base": {
+        "root": {
+          "color": "{color.fg}",
+          "background": "{color.bg}"
+        }
+      }
+    }
+  }
+}

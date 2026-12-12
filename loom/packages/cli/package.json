@@ -1,0 +1,38 @@
+{
+  "name": "@loom/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "loom": "./dist/cli.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc",
+    "loom": "pnpm run build && node ./dist/cli.js",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@loom/contract": "workspace:*",
+    "ajv": "^8.17.1",
+    "commander": "^13.1.0",
+    "culori": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}

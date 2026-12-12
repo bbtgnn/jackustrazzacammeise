@@ -9,6 +9,8 @@
   "scripts": {
     "test": "pnpm -r --workspace-concurrency=1 test",
     "typecheck": "pnpm -r typecheck",
+    "typecheck:cli": "pnpm --filter @loom/cli typecheck",
+    "loom": "pnpm --filter @loom/cli run loom --",
     "build:example": "pnpm --filter example-html-css build",
     "dev:example": "pnpm --filter example-html-css dev"
   }

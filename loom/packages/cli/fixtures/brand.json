@@ -1,0 +1,7 @@
+{
+  "tokens": {
+    "color": {
+      "accent": { "$type": "color", "$value": "oklch(0.72 0.18 30)" }
+    }
+  }
+}

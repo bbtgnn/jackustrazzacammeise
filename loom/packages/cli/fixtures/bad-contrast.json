@@ -1,0 +1,22 @@
+{
+  "tokens": {
+    "color": {
+      "fg": { "$type": "color", "$value": "#ffffff" },
+      "bg": { "$type": "color", "$value": "#ffff00" },
+      "ring": { "$type": "color", "$value": "oklch(0.5 0.1 250)" }
+    }
+  },
+  "components": {
+    "button": {
+      "base": {
+        "root": {
+          "color": "{color.fg}",
+          "background": "{color.bg}",
+          "_focusVisible": {
+            "outline": "2px solid {color.ring}"
+          }
+        }
+      }
+    }
+  }
+}

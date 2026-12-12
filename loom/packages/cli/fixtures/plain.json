@@ -1,0 +1,7 @@
+{
+  "tokens": {
+    "color": {
+      "accent": { "$type": "color", "$value": "#fff" }
+    }
+  }
+}

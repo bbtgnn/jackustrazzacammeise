@@ -1,0 +1,49 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`emitCss > emits loom.css for the Button fixture (golden snapshot) 1`] = `
+"@layer loom.behavior, loom.tokens, loom.recipes, app;
+
+@layer loom.behavior {
+  /* behavioral */
+}
+
+@layer loom.tokens {
+  :root {
+    --color-accent: oklch(0.72 0.18 30);
+    --color-fg: oklch(0.2 0 0);
+    --color-ring: oklch(0.5 0.1 250);
+    --radius-md: 0.125rem;
+  }
+}
+
+@layer loom.recipes {
+  .ui-button {
+    display: inline-flex;
+    color: oklch(0.2 0 0);
+    border-radius: 0.125rem;
+    padding: 2px 6px;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color 150ms ease;
+    }
+    &:focus-visible {
+      outline: 2px solid oklch(0.5 0.1 250);
+      outline-offset: 2px;
+    }
+    @media (hover: hover) {
+      &:hover:not([data-disabled]) {
+        opacity: 0.9;
+      }
+    }
+  }
+
+  .ui-button--intent-primary {
+    background: oklch(0.72 0.18 30);
+  }
+
+  .ui-button--intent-ghost {
+    background: transparent;
+    transition: none;
+  }
+}
+"
+`;
