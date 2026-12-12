@@ -30,15 +30,6 @@
     if (base) base.setAttribute("href", "/");
   }
   var KEY = "jusc-setup-v1";
-  /** Audio-only media path; jackpot/shout visuals live in Elm. */
-  function applyFx(e) {
-    if (!e || typeof e !== "object") return;
-    if (e.t === "shout") {
-      audio.audioInit();
-      return;
-    }
-    audio.handleMediaCmd(e);
-  }
 
   var app = Elm.Main.init({
     node: document.getElementById("app"),
@@ -47,7 +38,9 @@
   window.JuscPeerRoom.attachPeerPorts(app);
   if (app.ports) {
     if (app.ports.mediaCmd) {
-      app.ports.mediaCmd.subscribe(applyFx);
+      app.ports.mediaCmd.subscribe(function (e) {
+        if (e) audio.handleMediaCmd(e);
+      });
     }
     if (app.ports.settingsSave) {
       app.ports.settingsSave.subscribe(function (value) {

@@ -64,15 +64,15 @@ mediaCodecTests =
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.mediaCmds Norm [ Fx.Take { owner = 0, n = 3, big = 0 } ]
+                        Fx.mediaCmds [ Fx.Take { owner = 0, n = 3, big = 0 } ]
                             |> List.length
                             |> Expect.equal 0
                     , \_ ->
-                        Fx.mediaCmds Norm [ Fx.Take { owner = 1, n = 5, big = 2 } ]
+                        Fx.mediaCmds [ Fx.Take { owner = 1, n = 5, big = 2 } ]
                             |> List.length
                             |> Expect.equal 0
                     , \_ ->
-                        Fx.mediaCmds Norm
+                        Fx.mediaCmds
                             [ Fx.Sfx "take"
                             , Fx.Sfx "jack"
                             , Fx.Take { owner = 0, n = 5, big = 2 }
@@ -152,7 +152,7 @@ soundGateTests =
                         , Fx.Shout "culo"
                         , Fx.Take { owner = 1, n = 2, big = 0 }
                         ]
-        , test "sound=False gated mediaCmds omit sfx and buzz (take/shout visual-only)" <|
+        , test "sound=False gated mediaCmds empty (visuals stay Elm-side)" <|
             \_ ->
                 Fx.gateSound False
                     [ Fx.Sfx "slap"
@@ -160,9 +160,8 @@ soundGateTests =
                     , Fx.Shout "papi"
                     , Fx.Take { owner = 0, n = 5, big = 2 }
                     ]
-                    |> Fx.mediaCmds Norm
-                    |> List.all mediaTypeIsNotAudioOnly
-                    |> Expect.equal True
+                    |> Fx.mediaCmds
+                    |> Expect.equal []
         , test "sound=True keeps sfx and buzz" <|
             \_ ->
                 let
@@ -170,20 +169,29 @@ soundGateTests =
                         [ Fx.Sfx "slap", Fx.Buzz (Fx.BuzzMs 25) ]
                 in
                 Expect.equal ev (Fx.gateSound True ev)
-        , test "mediaCmds omits toast/take/jackpot; keeps sfx/buzz/shout" <|
+        , test "mediaCmds ports only sfx/buzz; omits toast/shout/take" <|
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Fx.mediaCmds Norm
+                        Fx.mediaCmds
                             [ Fx.Toast { big = "Hi", sub = "" }
                             , Fx.Sfx "slap"
                             , Fx.Shout "mama"
                             , Fx.Take { owner = 0, n = 1, big = 0 }
+                            , Fx.Buzz (Fx.BuzzMs 25)
                             ]
-                            |> List.length
-                            |> Expect.equal 2
+                            |> Expect.equal
+                                [ Encode.object
+                                    [ ( "t", Encode.string "sfx" )
+                                    , ( "k", Encode.string "slap" )
+                                    ]
+                                , Encode.object
+                                    [ ( "t", Encode.string "buzz" )
+                                    , ( "ms", Encode.int 25 )
+                                    ]
+                                ]
                     , \_ ->
-                        Fx.mediaCmds Norm
+                        Fx.mediaCmds
                             [ Fx.Take { owner = 0, n = 5, big = 2 }
                             , Fx.Sfx "jack"
                             ]
@@ -610,16 +618,6 @@ layout2 a b =
 hasKind : Fx.Fx -> List Fx.Fx -> Bool
 hasKind target events =
     List.member target events
-
-
-mediaTypeIsNotAudioOnly : Encode.Value -> Bool
-mediaTypeIsNotAudioOnly v =
-    case Decode.decodeValue (Decode.field "t" Decode.string) v of
-        Ok t ->
-            t /= "sfx" && t /= "buzz"
-
-        Err _ ->
-            False
 
 
 hasBuzz : Int -> List Fx.Fx -> Bool

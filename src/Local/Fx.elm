@@ -292,21 +292,27 @@ gateSound sound events =
             events
 
 
-{-| Port-bound media: sfx, buzz, shout (audio cue until 05). Toast/take/jackpot visuals stay in Elm.
+{-| Port-bound media: unlock/sfx/buzz only. Toast/shout/take/jackpot visuals stay in Elm.
 -}
-mediaCmds : Speed -> List Fx -> List Encode.Value
-mediaCmds _ events =
+mediaCmds : List Fx -> List Encode.Value
+mediaCmds events =
     List.filterMap
         (\fx ->
             case fx of
+                Sfx _ ->
+                    Just (encode fx)
+
+                Buzz _ ->
+                    Just (encode fx)
+
                 Toast _ ->
+                    Nothing
+
+                Shout _ ->
                     Nothing
 
                 Take _ ->
                     Nothing
-
-                _ ->
-                    Just (encode fx)
         )
         events
 
