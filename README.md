@@ -8,10 +8,18 @@ This branch (`coord/elm-rebuild`) is **local Elm development only**. It does not
 
 ```bash
 npm ci
-npm test
+npm run dev    # elm-watch hot; open the printed URL → /dist/
+npm test       # optional
+```
+
+One-shot production build (no watch):
+
+```bash
 npm run build
 # serve the `dist/` folder
 ```
+
+After editing `public/`, run `npm run sync:public` or restart `npm run dev`.
 
 ## Notes
 

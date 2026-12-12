@@ -6,9 +6,9 @@ https://bbtgnn.github.io/jackustrazzacammeise/
 
 Sviluppo Elm in locale:
 1. npm ci
-2. npm test
-3. npm run build   # oppure: npx elm make src/Main.elm --output=dist/elm.js && cp public/index.html dist/
-4. Apri dist/ (static server) sul computer
+2. npm run dev     # elm-watch (hot reload); apri l’URL stampato → /dist/
+3. npm test        # opzionale
+4. npm run build   # build one-shot (senza watch)
 
 Come si gioca online (sito Pages JS):
 - Chi crea il tavolo fa da banco e deve tenere la pagina aperta fino alla fine.

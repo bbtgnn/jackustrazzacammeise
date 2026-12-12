@@ -7,10 +7,12 @@
     "sync:public": "mkdir -p dist/js && cp public/index.html dist/index.html && cp public/styles.css dist/styles.css && cp public/js/*.js dist/js/",
     "build": "npm run sync:public && elm make src/Main.elm --optimize --output=dist/elm.js",
     "test": "elm-test",
-    "make": "elm make src/Main.elm --output=dist/elm.js"
+    "make": "elm make src/Main.elm --output=dist/elm.js",
+    "dev": "npm run sync:public && elm-watch hot"
   },
   "devDependencies": {
     "elm": "0.19.1-6",
-    "elm-test": "0.19.1-revision12"
+    "elm-test": "0.19.1-revision12",
+    "elm-watch": "^1.2.9"
   }
 }
