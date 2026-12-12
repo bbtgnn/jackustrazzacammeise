@@ -3,6 +3,7 @@ module Main exposing (Model, Msg(..), Mode(..), init, main, update, view)
 import Anim.Engine.Transition as Transition
 import Anim.Property.Opacity as Opacity
 import Anim.Property.Scale as Scale
+import App
 import Browser
 import Browser.Dom as Dom
 import Browser.Events
@@ -54,17 +55,10 @@ type Mode
     | Online
 
 
-type Screen
-    = Setup
-    | Table
-    | Over
-
-
 type alias Model =
     { mode : Mode
     , settings : Settings
-    , screen : Screen
-    , match : Maybe Match.Match
+    , app : App.App
     , log : List String
     , paused : Bool
     , menuOpen : Bool
@@ -141,17 +135,16 @@ init : Flags -> ( Model, Cmd Msg )
 init flags =
     ( { mode = Local
       , settings = Settings.defaults
-      , screen = Setup
-      , match = Nothing
+      , app = App.setup
       , log = []
       , paused = False
       , menuOpen = False
       , tLeft = 0
       , scheduleId = 0
       , afkLeft = Nothing
-      , seed = 1
       , swapSel = Nothing
       , winnerName = Nothing
+      , seed = 1
       , fxOverlay = Fx.emptyOverlay
       , fxGen = 0
       , slapId = Nothing
@@ -247,14 +240,14 @@ update msg model =
                     Ports.settingsSave (Settings.encode next.settings)
 
                 guestAct =
-                    if isOnlineGuest model && model.screen == Table then
+                    if isOnlineGuest model && App.isTable model.app then
                         guestEmit (Protocol.Auto auto)
 
                     else
                         Cmd.none
             in
-            if model.screen == Table && auto then
-                case model.match of
+            if App.isTable model.app && auto then
+                case App.match model.app of
                     Just m ->
                         let
                             promptI =
@@ -304,7 +297,7 @@ update msg model =
                 guestHumanTap model
 
             else
-                case model.match of
+                case App.match model.app of
                     Just m ->
                         if model.paused || model.menuOpen || Match.isOver m || not (Match.isWaiting m) then
                             ( model, Cmd.none )
@@ -331,7 +324,7 @@ update msg model =
 
         PauseMenu ->
             if isOnlineGuest model then
-                if model.screen /= Table || model.guest.snap == Nothing then
+                if not (App.isTable model.app) || model.guest.snap == Nothing then
                     ( model, Cmd.none )
 
                 else
@@ -339,7 +332,7 @@ update msg model =
                     , focusId (Ui.dialogSpec "pause-title").focusId
                     )
 
-            else if model.screen /= Table || model.match == Nothing then
+            else if not (App.isTable model.app) || App.match model.app == Nothing then
                 ( model, Cmd.none )
 
             else if model.paused then
@@ -359,7 +352,7 @@ update msg model =
                                 |> List.head
                                 |> Maybe.andThen
                                     (\p ->
-                                        case model.match of
+                                        case App.match model.app of
                                             Just m ->
                                                 Host.seatForPeer p.peer h.bindings m
 
@@ -405,8 +398,7 @@ update msg model =
 
             else
                 ( { model
-                    | screen = Setup
-                    , match = Nothing
+                    | app = App.setup
                     , paused = False
                     , menuOpen = False
                     , log = []
@@ -641,8 +633,7 @@ beginMatch model =
             model.scheduleId + 1
     in
     ( { model
-        | screen = Table
-        , match = Just m0
+        | app = App.enterLocal m0 model.app |> Maybe.withDefault model.app
         , log = logs
         , paused = False
         , menuOpen = False
@@ -661,7 +652,7 @@ beginMatch model =
 
 runSchedule : Model -> ( Model, Cmd Msg )
 runSchedule model =
-    case model.match of
+    case App.match model.app of
         Nothing ->
             ( model, Cmd.none )
 
@@ -692,7 +683,7 @@ runSchedule model =
 
                     next =
                         { model
-                            | match = Just m1
+                            | app = App.putMatch m1 model.app
                             , afkLeft = Just (toFloat Match.afkMs)
                             , host = { h | waitSeq = h.seq + 1 }
                         }
@@ -713,18 +704,11 @@ afterMatch model m reschedule =
             Match.winner m
                 |> Maybe.map (Session.seatName m)
 
-        screen =
-            if over then
-                Over
-
-            else
-                Table
-
         sid =
             model.scheduleId + 1
 
         events =
-            case model.match of
+            case App.match model.app of
                 Just prev ->
                     Fx.diff prev m
 
@@ -754,7 +738,7 @@ afterMatch model m reschedule =
             overlayClearMs model.settings.tk overlay
 
         hadPrompt =
-            case model.match of
+            case App.match model.app of
                 Just prev ->
                     Match.prompt prev /= Nothing
 
@@ -765,7 +749,7 @@ afterMatch model m reschedule =
             hadPrompt && Match.prompt m == Nothing
 
         promptAppeared =
-            case model.match of
+            case App.match model.app of
                 Just prev ->
                     Match.prompt prev == Nothing && Match.prompt m /= Nothing
 
@@ -832,8 +816,7 @@ afterMatch model m reschedule =
 
         nextModel =
             { model
-                | match = Just m
-                , screen = screen
+                | app = App.syncMatch m model.app |> Maybe.withDefault (App.putMatch m model.app)
                 , winnerName = winnerName
                 , scheduleId = sid
                 , afkLeft = Nothing
@@ -845,7 +828,7 @@ afterMatch model m reschedule =
                         model.swapSel
                 , fxOverlay = nextOverlay
                 , fxGen = gen
-                , slapId = Fx.slapCardId model.match m
+                , slapId = Fx.slapCardId (App.match model.app) m
                 , motion = motion
                 , host =
                     if isOnlineHost model then
@@ -869,7 +852,7 @@ afterMatch model m reschedule =
 
 applyAnswer : Answer -> Model -> ( Model, Cmd Msg )
 applyAnswer ans model =
-    case model.match of
+    case App.match model.app of
         Just m ->
             if model.paused || Match.isOver m then
                 ( model, Cmd.none )
@@ -883,7 +866,7 @@ applyAnswer ans model =
 
 resumePlay : Bool -> Model -> ( Model, Cmd Msg )
 resumePlay auto model =
-    case model.match of
+    case App.match model.app of
         Nothing ->
             ( model, Cmd.none )
 
@@ -953,7 +936,7 @@ resumePlay auto model =
 
 tickClock : Float -> Model -> ( Model, Cmd Msg )
 tickClock dtMs model =
-    case model.match of
+    case App.match model.app of
         Nothing ->
             ( model, Cmd.none )
 
@@ -1245,8 +1228,7 @@ leaveOnline model =
         , hostRetries = 0
         , host = Host.init
         , guest = Guest.init
-        , match = Nothing
-        , screen = Setup
+        , app = App.setup
         , paused = False
         , menuOpen = False
         , scheduleId = model.scheduleId + 1
@@ -1354,8 +1336,7 @@ beginOnlineMatch model =
                         next =
                             { model
                                 | connection = inMatch
-                                , screen = Table
-                                , match = Just m0
+                                , app = App.enterHost m0 model.app |> Maybe.withDefault model.app
                                 , log = logs
                                 , paused = False
                                 , menuOpen = False
@@ -1377,7 +1358,7 @@ beginOnlineMatch model =
 
 rematchOnline : Model -> ( Model, Cmd Msg )
 rematchOnline model =
-    case ( isOnlineHost model, model.match ) of
+    case ( isOnlineHost model, App.match model.app ) of
         ( True, Just m ) ->
             let
                 present =
@@ -1430,8 +1411,7 @@ rematchOnline model =
 
                 next =
                     { model
-                        | screen = Table
-                        , match = Just m0
+                        | app = App.rematchHost m0 model.app |> Maybe.withDefault model.app
                         , log =
                             [ "Mazziere: "
                                 ++ Session.seatName m0 dealer
@@ -1461,7 +1441,7 @@ rematchOnline model =
 
 broadcastHost : Model -> ( Model, Cmd Msg )
 broadcastHost model =
-    case ( isOnlineHost model, model.match ) of
+    case ( isOnlineHost model, App.match model.app ) of
         ( True, Just m ) ->
             let
                 h =
@@ -1519,7 +1499,7 @@ markHostSent nowMs model =
 
 hostHeartbeat : Float -> Model -> ( Model, Cmd Msg )
 hostHeartbeat nowMs model =
-    if isOnlineHost model && model.match /= Nothing then
+    if isOnlineHost model && App.match model.app /= Nothing then
         if model.host.lastSent == 0 || nowMs - model.host.lastSent > 900 then
             broadcastHost model
 
@@ -1662,8 +1642,7 @@ guestTableClosed status model =
                 | connection = gone
                 , onlineStatus = status
                 , guest = Guest.init
-                , match = Nothing
-                , screen = Setup
+                , app = App.setup
                 , paused = False
                 , menuOpen = False
                 , scheduleId = model.scheduleId + 1
@@ -1679,8 +1658,7 @@ guestTableClosed status model =
                         | connection = gone
                         , onlineStatus = status
                         , guest = Guest.init
-                        , match = Nothing
-                        , screen = Setup
+                        , app = App.setup
                         , paused = False
                         , menuOpen = False
                         , scheduleId = model.scheduleId + 1
@@ -1693,7 +1671,7 @@ guestTableClosed status model =
                     ( { model
                         | onlineStatus = status
                         , guest = Guest.init
-                        , screen = Setup
+                        , app = App.setup
                         , menuOpen = False
                       }
                     , Cmd.none
@@ -1712,13 +1690,6 @@ applyGuestAccepted g1 snap model =
 
         over =
             snap.ov || snap.go /= Nothing
-
-        screen =
-            if over then
-                Over
-
-            else
-                Table
 
         localFx =
             fxFromProtocol snap.fx
@@ -1797,7 +1768,7 @@ applyGuestAccepted g1 snap model =
     ( { model
         | connection = conn1
         , guest = g1
-        , screen = screen
+        , app = App.syncGuest snap model.app |> Maybe.withDefault model.app
         , menuOpen =
             if snap.pa then
                 False
@@ -1891,7 +1862,7 @@ handlePeersWire value model =
 
 applyHostPresence : List String -> List { peer : String, name : String, sameTab : Bool } -> Model -> ( Model, Cmd Msg )
 applyHostPresence left rejoining model =
-    case model.match of
+    case App.match model.app of
         Nothing ->
             ( model, Cmd.none )
 
@@ -1960,7 +1931,7 @@ applyHostPresence left rejoining model =
                 next =
                     { model
                         | host = { h | bindings = b2 }
-                        , match = Just m4
+                        , app = App.putMatch m4 model.app
                         , log = logs2
                     }
             in
@@ -1976,7 +1947,7 @@ applyHostPresence left rejoining model =
 
 handleHostAct : String -> Protocol.Action -> Model -> ( Model, Cmd Msg )
 handleHostAct peer action model =
-    case model.match of
+    case App.match model.app of
         Nothing ->
             ( model, Cmd.none )
 
@@ -2483,12 +2454,12 @@ subscriptions model =
         [ Ports.peerSub PeerMsg
         , Ports.mediaSub (\_ -> MediaIgnored)
         , Ports.settingsLoaded SettingsLoaded
-        , if model.screen == Table || model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
+        , if App.isTable model.app || model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
             Browser.Events.onAnimationFrameDelta Clock
 
           else
             Sub.none
-        , if isOnlineHost model && model.match /= Nothing then
+        , if isOnlineHost model && App.match model.app /= Nothing then
             Time.every 1000 HostHeartbeat
 
           else
@@ -2502,28 +2473,26 @@ subscriptions model =
 
 view : Model -> Html Msg
 view model =
-    case model.screen of
-        Setup ->
-            viewSetup model
+    if App.isSetup model.app then
+        viewSetup model
 
-        Table ->
-            if isOnlineGuest model then
-                case model.guest.snap of
-                    Just snap ->
-                        viewGuestTable model snap
+    else if App.isTable model.app then
+        if isOnlineGuest model then
+            case App.snapshot model.app of
+                Just snap ->
+                    viewGuestTable model snap
 
-                    Nothing ->
-                        viewSetup model
+                Nothing ->
+                    viewSetup model
 
-            else
-                viewTable model
+        else
+            viewTable model
 
-        Over ->
-            if isOnlineGuest model then
-                viewGuestOver model
+    else if isOnlineGuest model then
+        viewGuestOver model
 
-            else
-                viewOver model
+    else
+        viewOver model
 
 
 viewSetup : Model -> Html Msg
@@ -3208,7 +3177,12 @@ viewGuestOver : Model -> Html Msg
 viewGuestOver model =
     let
         snap =
-            model.guest.snap
+            case App.snapshot model.app of
+                Just s ->
+                    Just s
+
+                Nothing ->
+                    model.guest.snap
 
         w =
             case snap of
@@ -3275,7 +3249,7 @@ viewGuestOver model =
 
 viewTable : Model -> Html Msg
 viewTable model =
-    case model.match of
+    case App.match model.app of
         Nothing ->
             text ""
 
@@ -3803,7 +3777,7 @@ viewOver model =
                 [ h2 [] [ text "Partita finita" ]
                 , p [] [ text ("Vince " ++ w ++ ".") ]
                 , ol [ Attr.class "rank" ]
-                    (case model.match of
+                    (case App.match model.app of
                         Just m ->
                             Match.seats m
                                 |> List.sortBy
