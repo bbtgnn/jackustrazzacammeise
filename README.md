@@ -1,9 +1,20 @@
-# Jack U'Strazze Cammeise
+# Jack U'Strazze Cammeise (Elm rebuild)
 
-Elm rebuild of the card game. **Play online:**
+**Live site (JS monolith on `main`):** https://bbtgnn.github.io/jackustrazzacammeise/
 
-**https://bbtgnn.github.io/jackustrazzacammeise/**
+This branch (`coord/elm-rebuild`) is **local Elm development only**. It does not deploy to GitHub Pages.
 
-- **Host rule:** whoever creates the online table must keep that browser tab open until the match ends.
-- **Italian setup notes:** see [LEGGIMI.txt](LEGGIMI.txt) (GitHub Pages URL, Wi‑Fi tip, online flow).
-- **Legacy reference only:** `oracle/index.html` in this repo is not the Pages entry point.
+## Local Elm
+
+```bash
+npm ci
+npm test
+npm run build
+# serve the `dist/` folder
+```
+
+## Notes
+
+- Host rule (online JS site): keep the host tab open.
+- Italian player notes for the live JS site: see [LEGGIMI.txt](LEGGIMI.txt).
+- Rule oracle: `oracle/index.html`.

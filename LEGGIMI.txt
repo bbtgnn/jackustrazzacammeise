@@ -1,18 +1,19 @@
-JACK U'STRAZZE CAMMEISE - versione sito
+JACK U'STRAZZE CAMMEISE — rebuild Elm (solo sviluppo locale)
 
-Gioca online (GitHub Pages):
+Online (versione JS stabile su GitHub Pages):
 https://bbtgnn.github.io/jackustrazzacammeise/
+→ arriva da main, non da questo branch Elm.
 
-Apri quel link sul telefono (o sul computer). Non serve installare niente.
-Per aggiornare il gioco basta che la build su GitHub Actions sia andata a buon fine
-dopo un push sul repository: il sito Pages si aggiorna da solo.
+Sviluppo Elm in locale:
+1. npm ci
+2. npm test
+3. npm run build   # oppure: npx elm make src/Main.elm --output=dist/elm.js && cp public/index.html dist/
+4. Apri dist/ (static server) sul computer
 
-Come si gioca online:
+Come si gioca online (sito Pages JS):
 - Chi crea il tavolo fa da banco e deve tenere la pagina aperta fino alla fine.
 - Gli altri scrivono il codice di 4 lettere e toccano Entra.
 - Serve internet. Se su rete mobile non si collega, provate col Wi-Fi.
 
-Riferimento legacy (oracle Match):
-- In questo repository: oracle/index.html (versione monolite di riferimento, non è l'ingresso Pages).
-
-Note test manuali (consigliate: posti 2/5/10, velocità Lenta/Normale/Veloce, timer opzionale, AFK ~10s su attese): matrice completa nella issue rebuild 07-ship-pages; per giocare bastano URL e regola host sopra.
+Oracle/riferimento regole:
+- oracle/index.html (monolite di riferimento in questo repo)
