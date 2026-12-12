@@ -4,19 +4,16 @@ module Page.Table.Host exposing
     , Effect(..)
     , Model
     , Msg(..)
-    , Session
     , ViewConfig
     , begin
     , effectsToCmd
     , emptyModel
     , rematch
-    , sessionOf
     , step
     , subscriptions
     , update
     , view
     , withMatch
-    , withSession
     )
 
 {-| Host Table page TEA: Match + host chrome + protocol + online session.
@@ -31,10 +28,10 @@ import Domain.Match as Match exposing (Match)
 import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html)
 import Json.Encode as Encode
-import Online.Connection as Conn exposing (Connection)
+import Online.Connection as Conn
 import Online.Host as Host
+import Online.Presence as OnlinePresence
 import Online.Protocol as Protocol
-import Online.Session as OnlineSession
 import Online.Snapshot as Snapshot
 import Page.Table.Felt as Felt
 import Page.Table.Pacing as Pacing
@@ -44,10 +41,6 @@ import Settings exposing (Settings, Speed)
 import Task
 import Time
 import Ui.Dialog as Dialog
-
-
-type alias Session =
-    OnlineSession.Model
 
 
 type alias Model =
@@ -73,13 +66,7 @@ type alias Model =
     , bindings : List Host.Binding
     , cpuFill : Int
     , lastSent : Float
-    , connection : Connection
-    , onlineCode : String
-    , onlineStatus : String
-    , hostRetries : Int
-    , remoteHostId : Maybe String
-    , hostGoneArmed : Bool
-    , hostGoneCheck : Int
+    , presence : OnlinePresence.Presence
     }
 
 
@@ -140,11 +127,6 @@ type Effect
     | Broadcast
 
 
-idleSession : Session
-idleSession =
-    OnlineSession.idle
-
-
 emptyModel : Model
 emptyModel =
     withMatch (Match.deal { names = [ "A", "B" ], dealer = 0, deck = Match.buildDeck })
@@ -152,61 +134,29 @@ emptyModel =
 
 withMatch : Match -> Model
 withMatch m =
-    withSession idleSession
-        { match = m
-        , paused = False
-        , menuOpen = False
-        , tLeft = toFloat (Match.timerSet m)
-        , scheduleId = 0
-        , scheduleLeft = Nothing
-        , afkLeft = Nothing
-        , winnerName = Nothing
-        , fxOverlay = Overlay.emptyOverlay
-        , fxGen = 0
-        , slapId = Nothing
-        , log = []
-        , swapSel = Nothing
-        , seed = 1
-        , waitSeq = 0
-        , fxq = []
-        , pauseSeat = -1
-        , episode = ""
-        , seq = 0
-        , bindings = []
-        , cpuFill = 0
-        , lastSent = 0
-        , connection = Conn.idle
-        , onlineCode = ""
-        , onlineStatus = ""
-        , hostRetries = 0
-        , remoteHostId = Nothing
-        , hostGoneArmed = False
-        , hostGoneCheck = 0
-        }
-
-
-withSession : Session -> Model -> Model
-withSession s model =
-    { model
-        | connection = s.connection
-        , onlineCode = s.onlineCode
-        , onlineStatus = s.onlineStatus
-        , hostRetries = s.hostRetries
-        , remoteHostId = s.remoteHostId
-        , hostGoneArmed = s.hostGoneArmed
-        , hostGoneCheck = s.hostGoneCheck
-    }
-
-
-sessionOf : Model -> Session
-sessionOf model =
-    { connection = model.connection
-    , onlineCode = model.onlineCode
-    , onlineStatus = model.onlineStatus
-    , hostRetries = model.hostRetries
-    , remoteHostId = model.remoteHostId
-    , hostGoneArmed = model.hostGoneArmed
-    , hostGoneCheck = model.hostGoneCheck
+    { match = m
+    , paused = False
+    , menuOpen = False
+    , tLeft = toFloat (Match.timerSet m)
+    , scheduleId = 0
+    , scheduleLeft = Nothing
+    , afkLeft = Nothing
+    , winnerName = Nothing
+    , fxOverlay = Overlay.emptyOverlay
+    , fxGen = 0
+    , slapId = Nothing
+    , log = []
+    , swapSel = Nothing
+    , seed = 1
+    , waitSeq = 0
+    , fxq = []
+    , pauseSeat = -1
+    , episode = ""
+    , seq = 0
+    , bindings = []
+    , cpuFill = 0
+    , lastSent = 0
+    , presence = OnlinePresence.idle
     }
 
 
@@ -214,18 +164,18 @@ sessionOf model =
 -- BEGIN / REMATCH
 
 
-begin : Config -> Deal -> Session -> List Host.Binding -> Int -> ( Model, List Effect )
-begin _ deal session bindings cpuFill =
-    dealMatch deal session bindings cpuFill
+begin : Config -> Deal -> OnlinePresence.Presence -> List Host.Binding -> Int -> ( Model, List Effect )
+begin _ deal presence bindings cpuFill =
+    dealMatch deal presence bindings cpuFill
 
 
-rematch : Config -> Deal -> Session -> List Host.Binding -> Int -> Model -> ( Model, List Effect )
-rematch _ deal session bindings cpuFill _ =
-    dealMatch deal session bindings cpuFill
+rematch : Config -> Deal -> OnlinePresence.Presence -> List Host.Binding -> Int -> Model -> ( Model, List Effect )
+rematch _ deal presence bindings cpuFill _ =
+    dealMatch deal presence bindings cpuFill
 
 
-dealMatch : Deal -> Session -> List Host.Binding -> Int -> ( Model, List Effect )
-dealMatch deal session bindings cpuFill =
+dealMatch : Deal -> OnlinePresence.Presence -> List Host.Binding -> Int -> ( Model, List Effect )
+dealMatch deal presence bindings cpuFill =
     let
         plans =
             deal.plans
@@ -278,37 +228,30 @@ dealMatch deal session bindings cpuFill =
             deal.scheduleId + 1
 
         model =
-            withSession session
-                { match = m0
-                , paused = False
-                , menuOpen = False
-                , tLeft = toFloat (Match.timerSet m0)
-                , scheduleId = sid
-                , scheduleLeft = Just 900
-                , afkLeft = Nothing
-                , winnerName = Nothing
-                , fxOverlay = Overlay.emptyOverlay
-                , fxGen = deal.fxGen
-                , slapId = Nothing
-                , log = logs
-                , swapSel = Nothing
-                , seed = seed1
-                , waitSeq = 0
-                , fxq = []
-                , pauseSeat = -1
-                , episode = episode
-                , seq = 0
-                , bindings = bindings
-                , cpuFill = cpuFill
-                , lastSent = 0
-                , connection = session.connection
-                , onlineCode = session.onlineCode
-                , onlineStatus = session.onlineStatus
-                , hostRetries = session.hostRetries
-                , remoteHostId = session.remoteHostId
-                , hostGoneArmed = session.hostGoneArmed
-                , hostGoneCheck = session.hostGoneCheck
-                }
+            { match = m0
+            , paused = False
+            , menuOpen = False
+            , tLeft = toFloat (Match.timerSet m0)
+            , scheduleId = sid
+            , scheduleLeft = Just 900
+            , afkLeft = Nothing
+            , winnerName = Nothing
+            , fxOverlay = Overlay.emptyOverlay
+            , fxGen = deal.fxGen
+            , slapId = Nothing
+            , log = logs
+            , swapSel = Nothing
+            , seed = seed1
+            , waitSeq = 0
+            , fxq = []
+            , pauseSeat = -1
+            , episode = episode
+            , seq = 0
+            , bindings = bindings
+            , cpuFill = cpuFill
+            , lastSent = 0
+            , presence = presence
+            }
     in
     ( model, [ Schedule sid 900, Broadcast ] )
 

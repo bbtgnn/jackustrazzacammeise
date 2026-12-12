@@ -15,10 +15,10 @@ import Html exposing (Html, button, div, h2, input, li, main_, p, section, span,
 import Html.Attributes as Attr
 import Html.Events as Events
 import Json.Decode as Decode
-import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
+import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.Guest as Guest
 import Online.Host as Host
-import Online.Session as OnlineSession
+import Online.Presence as OnlinePresence
 import Ports
 import Task
 import Time
@@ -31,15 +31,9 @@ import Time
 type alias Model =
     { oname : String
     , seed : Int
-    , onlineCode : String
-    , onlineStatus : String
-    , connection : Connection
-    , hostRetries : Int
+    , presence : OnlinePresence.Presence
     , host : Host.HostState
     , guest : Guest.GuestState
-    , remoteHostId : Maybe String
-    , hostGoneArmed : Bool
-    , hostGoneCheck : Int
     }
 
 
@@ -47,15 +41,9 @@ init : { oname : String, seed : Int } -> Model
 init cfg =
     { oname = String.left 12 cfg.oname
     , seed = cfg.seed
-    , onlineCode = ""
-    , onlineStatus = ""
-    , connection = Conn.idle
-    , hostRetries = 0
+    , presence = OnlinePresence.idle
     , host = Host.init
     , guest = Guest.init
-    , remoteHostId = Nothing
-    , hostGoneArmed = False
-    , hostGoneCheck = 0
     }
 
 
@@ -95,7 +83,10 @@ update msg model =
             ( { model | oname = String.left 12 name }, Cmd.none, Stay )
 
         CodeInput code ->
-            ( { model | onlineCode = String.left 4 (String.toLower code) }, Cmd.none, Stay )
+            ( mapPresence (\p -> { p | onlineCode = String.left 4 (String.toLower code) }) model
+            , Cmd.none
+            , Stay
+            )
 
         CreateTable ->
             beginOnline Host model
@@ -103,28 +94,35 @@ update msg model =
         JoinTable ->
             let
                 code =
-                    String.toLower (String.trim model.onlineCode)
+                    String.toLower (String.trim model.presence.onlineCode)
             in
             if String.length code /= 4 then
-                ( { model | onlineStatus = "Il codice è di 4 caratteri, lo trovi sul telefono di chi ha creato il tavolo." }
+                ( mapPresence
+                    (\p ->
+                        { p
+                            | onlineStatus =
+                                "Il codice è di 4 caratteri, lo trovi sul telefono di chi ha creato il tavolo."
+                        }
+                    )
+                    model
                 , Cmd.none
                 , Stay
                 )
 
             else
-                beginOnline Guest { model | onlineCode = code }
+                beginOnline Guest (mapPresence (\p -> { p | onlineCode = code }) model)
 
         LeaveTable ->
             leave model
 
         IncOnlineCpu ->
-            if Conn.role model.connection == Just Host && Conn.isLobby model.connection then
+            if Conn.role model.presence.connection == Just Host && Conn.isLobby model.presence.connection then
                 let
                     h =
                         model.host
 
                     nPeers =
-                        List.length (Conn.peers model.connection)
+                        List.length (Conn.peers model.presence.connection)
 
                     cpu =
                         min (10 - nPeers) (h.cpuFill + 1)
@@ -146,21 +144,27 @@ update msg model =
             ( { model | host = { h | cpuFill = max 0 (h.cpuFill - 1) } }, Cmd.none, Stay )
 
         StartMatch ->
-            if Conn.role model.connection == Just Host && Conn.isLobby model.connection then
+            if Conn.role model.presence.connection == Just Host && Conn.isLobby model.presence.connection then
                 let
                     peers =
-                        Conn.peers model.connection
+                        Conn.peers model.presence.connection
 
                     n =
                         List.length peers + model.host.cpuFill
                 in
                 if n < 2 then
-                    ( { model | onlineStatus = "Servono almeno 2 posti al tavolo." }, Cmd.none, Stay )
+                    ( mapPresence (\p -> { p | onlineStatus = "Servono almeno 2 posti al tavolo." }) model
+                    , Cmd.none
+                    , Stay
+                    )
 
                 else
-                    case Conn.step MatchStarted model.connection of
+                    case Conn.step MatchStarted model.presence.connection of
                         Just inMatch ->
-                            ( { model | connection = inMatch, onlineStatus = "" }, Cmd.none, StartOnlineMatch )
+                            ( mapPresence (\p -> { p | connection = inMatch, onlineStatus = "" }) model
+                            , Cmd.none
+                            , StartOnlineMatch
+                            )
 
                         Nothing ->
                             ( model, Cmd.none, Stay )
@@ -172,7 +176,7 @@ update msg model =
             handlePeerMsg value model
 
         PublishPresence t ->
-            case Conn.role model.connection of
+            case Conn.role model.presence.connection of
                 Just r ->
                     ( model
                     , Ports.peerCmd (Conn.encodePresence (Conn.trimDisplayName model.oname) r t)
@@ -186,19 +190,28 @@ update msg model =
             ( model, Ports.peerCmd Conn.encodeLeave, Stay )
 
         HostGoneCheck token ->
-            case OnlineSession.checkGone token (sessionOf model) of
-                OnlineSession.Ignore ->
+            case OnlinePresence.checkGone token model.presence of
+                OnlinePresence.Ignore ->
                     ( model, Cmd.none, Stay )
 
-                OnlineSession.Disarm session1 ->
-                    ( applySession session1 model, Cmd.none, Stay )
+                OnlinePresence.Disarm presence1 ->
+                    ( { model | presence = presence1 }, Cmd.none, Stay )
 
-                OnlineSession.Confirmed session1 ->
-                    tableClosed "Il banco ha lasciato la partita." (applySession session1 model)
+                OnlinePresence.Confirmed presence1 ->
+                    tableClosed "Il banco ha lasciato la partita." { model | presence = presence1 }
 
 
 
 -- ONLINE HELPERS
+
+
+mapPresence : (OnlinePresence.Presence -> OnlinePresence.Presence) -> Model -> Model
+mapPresence f model =
+    let
+        p =
+            model.presence
+    in
+    { model | presence = f p }
 
 
 beginOnline : Role -> Model -> ( Model, Cmd Msg, Intent )
@@ -210,20 +223,25 @@ beginOnline role model =
         ( code, seed1 ) =
             case role of
                 Host ->
-                    OnlineSession.randomCode model.seed
+                    OnlinePresence.randomCode model.seed
 
                 Guest ->
-                    ( model.onlineCode, model.seed )
+                    ( model.presence.onlineCode, model.seed )
     in
     case Conn.step (StartJoin role code name) Conn.idle of
         Just joining ->
             let
+                hostRetries =
+                    case role of
+                        Host ->
+                            model.presence.hostRetries
+
+                        Guest ->
+                            0
+
                 next =
                     { model
-                        | connection = joining
-                        , onlineCode = code
-                        , onlineStatus = "Mi collego al tavolo…"
-                        , seed = seed1
+                        | seed = seed1
                         , oname = name
                         , host =
                             case role of
@@ -233,14 +251,16 @@ beginOnline role model =
                                 Guest ->
                                     model.host
                         , guest = Guest.init
-                        , hostRetries =
-                            case role of
-                                Host ->
-                                    model.hostRetries
-
-                                Guest ->
-                                    0
                     }
+                        |> mapPresence
+                            (\p ->
+                                { p
+                                    | connection = joining
+                                    , onlineCode = code
+                                    , onlineStatus = "Mi collego al tavolo…"
+                                    , hostRetries = hostRetries
+                                }
+                            )
             in
             ( next
             , Ports.peerCmd (Conn.encodeJoin role code name)
@@ -248,22 +268,25 @@ beginOnline role model =
             )
 
         Nothing ->
-            ( { model | onlineStatus = "Non riesco a collegarmi, riprova." }, Cmd.none, Stay )
+            ( mapPresence (\p -> { p | onlineStatus = "Non riesco a collegarmi, riprova." }) model
+            , Cmd.none
+            , Stay
+            )
 
 
 leave : Model -> ( Model, Cmd Msg, Intent )
 leave model =
     let
         afterLeave =
-            case Conn.step Leave model.connection of
+            case Conn.step Leave model.presence.connection of
                 Just left ->
                     Conn.step Reset left |> Maybe.withDefault Conn.idle
 
                 Nothing ->
-                    Conn.step Reset model.connection |> Maybe.withDefault Conn.idle
+                    Conn.step Reset model.presence.connection |> Maybe.withDefault Conn.idle
 
         leaveCmd =
-            case Conn.role model.connection of
+            case Conn.role model.presence.connection of
                 Just Host ->
                     Cmd.batch
                         [ Ports.peerCmd Host.encodeClosedSt
@@ -271,22 +294,24 @@ leave model =
                         ]
 
                 _ ->
-                    if Conn.isIdle model.connection then
+                    if Conn.isIdle model.presence.connection then
                         Cmd.none
 
                     else
                         Ports.peerCmd Conn.encodeLeave
     in
-    ( { model
-        | connection = afterLeave
-        , onlineStatus = ""
-        , hostRetries = 0
-        , host = Host.init
-        , guest = Guest.init
-        , remoteHostId = Nothing
-        , hostGoneArmed = False
-        , hostGoneCheck = model.hostGoneCheck + 1
-      }
+    ( mapPresence
+        (\p ->
+            { p
+                | connection = afterLeave
+                , onlineStatus = ""
+                , hostRetries = 0
+                , remoteHostId = Nothing
+                , hostGoneArmed = False
+                , hostGoneCheck = p.hostGoneCheck + 1
+            }
+        )
+        { model | host = Host.init, guest = Guest.init }
     , leaveCmd
     , QuitToSetup
     )
@@ -320,13 +345,11 @@ handlePeerMsg value model =
                             handleJoinFailed err model
 
                         Joined peerId ->
-                            case Conn.step (Joined peerId) model.connection of
+                            case Conn.step (Joined peerId) model.presence.connection of
                                 Just lobby ->
-                                    ( { model
-                                        | connection = lobby
-                                        , onlineStatus = ""
-                                        , hostRetries = 0
-                                      }
+                                    ( mapPresence
+                                        (\p -> { p | connection = lobby, onlineStatus = "", hostRetries = 0 })
+                                        model
                                     , Task.perform (\p -> PublishPresence (toFloat (Time.posixToMillis p))) Time.now
                                     , Stay
                                     )
@@ -335,25 +358,21 @@ handlePeerMsg value model =
                                     ( model, Cmd.none, Stay )
 
                         PeersChanged list ->
-                            case Conn.step (PeersChanged list) model.connection of
+                            case Conn.step (PeersChanged list) model.presence.connection of
                                 Just next ->
-                                    syncHostWatch { model | connection = next } list
+                                    syncHostWatch (mapPresence (\p -> { p | connection = next }) model) list
 
                                 Nothing ->
                                     ( model, Cmd.none, Stay )
 
                         Leave ->
                             case
-                                Conn.step Leave model.connection
+                                Conn.step Leave model.presence.connection
                                     |> Maybe.andThen (Conn.step Reset)
                             of
                                 Just idleConn ->
-                                    ( { model
-                                        | connection = idleConn
-                                        , onlineStatus = ""
-                                        , host = Host.init
-                                        , guest = Guest.init
-                                      }
+                                    ( mapPresence (\p -> { p | connection = idleConn, onlineStatus = "" })
+                                        { model | host = Host.init, guest = Guest.init }
                                     , Cmd.none
                                     , Stay
                                     )
@@ -377,9 +396,9 @@ handlePeersWire value model =
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
-                    case Conn.step (PeersChanged list) model.connection of
+                    case Conn.step (PeersChanged list) model.presence.connection of
                         Just next ->
-                            syncHostWatch { model | connection = next } list
+                            syncHostWatch (mapPresence (\p -> { p | connection = next }) model) list
 
                         Nothing ->
                             ( model, Cmd.none, Stay )
@@ -388,7 +407,7 @@ handlePeersWire value model =
                     ( model, Cmd.none, Stay )
 
         Ok delta ->
-            case Conn.step (PeersChanged delta.peers) model.connection of
+            case Conn.step (PeersChanged delta.peers) model.presence.connection of
                 Nothing ->
                     ( model, Cmd.none, Stay )
 
@@ -401,7 +420,8 @@ handlePeersWire value model =
                             max 0 (min h.cpuFill (10 - List.length delta.peers))
 
                         withCpu =
-                            { model | connection = conn1, host = { h | cpuFill = cpu } }
+                            mapPresence (\p -> { p | connection = conn1 })
+                                { model | host = { h | cpuFill = cpu } }
                     in
                     syncHostWatch withCpu delta.peers
 
@@ -409,23 +429,20 @@ handlePeersWire value model =
 syncHostWatch : Model -> List Conn.PeerInfo -> ( Model, Cmd Msg, Intent )
 syncHostWatch model peers =
     let
-        ( session1, cmd ) =
-            OnlineSession.armGone HostGoneCheck (sessionOf model) peers
+        ( presence1, cmd ) =
+            OnlinePresence.armGone HostGoneCheck model.presence peers
     in
-    ( applySession session1 model, cmd, Stay )
+    ( { model | presence = presence1 }, cmd, Stay )
 
 
 tableClosed : String -> Model -> ( Model, Cmd Msg, Intent )
 tableClosed status model =
     let
-        session1 =
-            let
-                closed =
-                    OnlineSession.clearWatch (OnlineSession.stepClosed (sessionOf model))
-            in
-            { closed | onlineStatus = status }
+        presence1 =
+            OnlinePresence.clearWatch (OnlinePresence.stepClosed model.presence)
+                |> (\p -> { p | onlineStatus = status })
     in
-    ( applySession session1 { model | guest = Guest.init }
+    ( { model | presence = presence1, guest = Guest.init }
     , Cmd.none
     , Stay
     )
@@ -434,45 +451,20 @@ tableClosed status model =
 handleJoinFailed : String -> Model -> ( Model, Cmd Msg, Intent )
 handleJoinFailed err model =
     case
-        OnlineSession.joinRetry (Conn.role model.connection)
+        OnlinePresence.joinRetry (Conn.role model.presence.connection)
             err
             (Conn.trimDisplayName model.oname)
             model.seed
-            (sessionOf model)
+            model.presence
     of
-        OnlineSession.Retry { session, seed, code, name } ->
-            ( applySession session { model | seed = seed }
+        OnlinePresence.Retry { presence, seed, code, name } ->
+            ( { model | presence = presence, seed = seed }
             , Ports.peerCmd (Conn.encodeJoin Host code name)
             , Stay
             )
 
-        OnlineSession.Fail session _ ->
-            ( applySession session model, Cmd.none, Stay )
-
-
-sessionOf : Model -> OnlineSession.Model
-sessionOf model =
-    { connection = model.connection
-    , onlineCode = model.onlineCode
-    , onlineStatus = model.onlineStatus
-    , hostRetries = model.hostRetries
-    , remoteHostId = model.remoteHostId
-    , hostGoneArmed = model.hostGoneArmed
-    , hostGoneCheck = model.hostGoneCheck
-    }
-
-
-applySession : OnlineSession.Model -> Model -> Model
-applySession s model =
-    { model
-        | connection = s.connection
-        , onlineCode = s.onlineCode
-        , onlineStatus = s.onlineStatus
-        , hostRetries = s.hostRetries
-        , remoteHostId = s.remoteHostId
-        , hostGoneArmed = s.hostGoneArmed
-        , hostGoneCheck = s.hostGoneCheck
-    }
+        OnlinePresence.Fail presence _ ->
+            ( { model | presence = presence }, Cmd.none, Stay )
 
 
 
@@ -500,10 +492,10 @@ viewOnlinePanel : (Msg -> msg) -> Model -> Html msg
 viewOnlinePanel toMsg model =
     let
         inLobby =
-            Conn.isLobby model.connection || Conn.isJoining model.connection
+            Conn.isLobby model.presence.connection || Conn.isJoining model.presence.connection
 
         lobbyPeers =
-            Conn.peers model.connection
+            Conn.peers model.presence.connection
                 |> List.filter (\p -> String.trim p.name /= "")
                 |> List.sortBy
                     (\p ->
@@ -517,16 +509,16 @@ viewOnlinePanel toMsg model =
                     )
 
         codeLabel =
-            Maybe.withDefault model.onlineCode (Conn.code model.connection)
+            Maybe.withDefault model.presence.onlineCode (Conn.code model.presence.connection)
                 |> String.toUpper
 
         isHost =
-            Conn.role model.connection == Just Host
+            Conn.role model.presence.connection == Just Host
     in
-    if Conn.isHostGone model.connection then
+    if Conn.isHostGone model.presence.connection then
         div [ Attr.class "opt", Attr.id "onlinep" ]
             [ h2 [] [ text "Tavolo chiuso" ]
-            , p [ Attr.class "warn" ] [ text model.onlineStatus ]
+            , p [ Attr.class "warn" ] [ text model.presence.onlineStatus ]
             , button [ Attr.type_ "button", Attr.class "ghost", Events.onClick (toMsg LeaveTable) ] [ text "Torna al setup" ]
             ]
 
@@ -554,14 +546,14 @@ viewOnlinePanel toMsg model =
                 )
             , p [ Attr.class "warn", Attr.id "lwait" ]
                 [ text
-                    (if Conn.isJoining model.connection then
-                        model.onlineStatus
+                    (if Conn.isJoining model.presence.connection then
+                        model.presence.onlineStatus
 
                      else
                         ""
                     )
                 ]
-            , if isHost && Conn.isLobby model.connection then
+            , if isHost && Conn.isLobby model.presence.connection then
                 div [ Attr.id "lhost", Attr.class "opt" ]
                     [ div [ Attr.class "stp" ]
                         [ button
@@ -632,7 +624,7 @@ viewOnlinePanel toMsg model =
                     , Attr.attribute "aria-label" "Codice del tavolo"
                     , Attr.attribute "autocapitalize" "characters"
                     , Attr.attribute "autocomplete" "off"
-                    , Attr.value model.onlineCode
+                    , Attr.value model.presence.onlineCode
                     , Events.onInput (toMsg << CodeInput)
                     ]
                     []
@@ -644,7 +636,7 @@ viewOnlinePanel toMsg model =
                     ]
                     [ text "Entra" ]
                 ]
-            , p [ Attr.class "warn", Attr.id "ostat" ] [ text model.onlineStatus ]
+            , p [ Attr.class "warn", Attr.id "ostat" ] [ text model.presence.onlineStatus ]
             ]
 
 

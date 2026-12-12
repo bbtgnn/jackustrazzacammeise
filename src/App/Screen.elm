@@ -6,6 +6,7 @@ module App.Screen exposing
     , Screen
     , TableModel
     , TablePlay(..)
+    , currentGuest
     , enterGuest
     , enterHost
     , enterLobby
@@ -25,6 +26,7 @@ module App.Screen exposing
     , mapOver
     , match
     , over
+    , presence
     , putGuest
     , putHost
     , putLocal
@@ -47,6 +49,7 @@ Setup ⇄ Lobby → Table → Over → Setup (quit paths from Table/Over).
 
 import App.Env exposing (Env)
 import Domain.Match as Match
+import Online.Presence exposing (Presence)
 import Online.Protocol exposing (Snapshot)
 import Page.Lobby as Lobby
 import Page.Over as Over
@@ -491,6 +494,53 @@ isGuestPlay screen =
 
         _ ->
             False
+
+
+presence : Screen -> Maybe Presence
+presence screen =
+    case screen of
+        Lobby s ->
+            Just (untag s).presence
+
+        Table s ->
+            case untag s of
+                Host hostModel ->
+                    Just hostModel.presence
+
+                Guest guestModel ->
+                    Just guestModel.presence
+
+                Local _ ->
+                    Nothing
+
+        Over s ->
+            case untag s of
+                Over.Host hostResult ->
+                    Just hostResult.rematch.presence
+
+                Over.Guest guestResult ->
+                    Just guestResult.presence
+
+                Over.Local _ ->
+                    Nothing
+
+        Setup _ ->
+            Nothing
+
+
+currentGuest : Screen -> Maybe GuestTable.Model
+currentGuest screen =
+    case guest screen of
+        Just guestModel ->
+            Just guestModel
+
+        Nothing ->
+            case over screen of
+                Just (Over.Guest guestResult) ->
+                    Just (Over.hydrateGuest guestResult)
+
+                _ ->
+                    Nothing
 
 
 mapLobby : (LobbyModel -> LobbyModel) -> Screen -> Screen

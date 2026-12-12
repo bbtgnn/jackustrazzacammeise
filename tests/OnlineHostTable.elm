@@ -3,8 +3,8 @@ module OnlineHostTable exposing (tests)
 import Domain.Match as Match exposing (Answer(..), RegStage(..))
 import Expect
 import Fx.Overlay as Overlay
-import Online.Connection as Conn
 import Online.Host as Host
+import Online.Presence as OnlinePresence
 import Page.Table.Host as HostTable
 import Settings
 import Test exposing (Test, describe, test)
@@ -30,7 +30,7 @@ beginTests =
             \_ ->
                 let
                     ( model, effects ) =
-                        HostTable.begin baseConfig baseDeal idleSession baseBindings 0
+                        HostTable.begin baseConfig baseDeal idlePresence baseBindings 0
                 in
                 Expect.all
                     [ \_ -> Expect.equal 2 (List.length (Match.seats model.match))
@@ -309,16 +309,9 @@ autoKickTests =
 -- fixtures
 
 
-idleSession : HostTable.Session
-idleSession =
-    { connection = Conn.idle
-    , onlineCode = ""
-    , onlineStatus = ""
-    , hostRetries = 0
-    , remoteHostId = Nothing
-    , hostGoneArmed = False
-    , hostGoneCheck = 0
-    }
+idlePresence : OnlinePresence.Presence
+idlePresence =
+    OnlinePresence.idle
 
 
 baseBindings : List Host.Binding

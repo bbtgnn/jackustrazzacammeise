@@ -162,7 +162,18 @@ handleLobby msgs lobbyMsg model =
                                 ( model1, mapped )
 
                             else
-                                ( { model1 | screen = Screen.mapLobby (\l -> { l | onlineStatus = status }) model1.screen }
+                                ( { model1
+                                    | screen =
+                                        Screen.mapLobby
+                                            (\l ->
+                                                let
+                                                    p =
+                                                        l.presence
+                                                in
+                                                { l | presence = { p | onlineStatus = status } }
+                                            )
+                                            model1.screen
+                                  }
                                 , mapped
                                 )
 
@@ -255,7 +266,12 @@ handlePeer msgs value model =
                                     model.env.seed
                                     msgs.hostGoneCheck
                                     value
-                                    (GuestTable.withSession (GuestLink.sessionFromLobby lobby) GuestTable.emptyModel)
+                                    (let
+                                        empty =
+                                            GuestTable.emptyModel
+                                     in
+                                     { empty | presence = lobby.presence }
+                                    )
                                 )
 
                         Nothing ->
@@ -321,30 +337,9 @@ leaveOnline : Root -> Msgs msg -> ( Root, Cmd msg )
 leaveOnline model msgs =
     let
         connection =
-            case Screen.host model.screen of
-                Just h ->
-                    h.connection
-
-                Nothing ->
-                    case Screen.guest model.screen of
-                        Just g ->
-                            g.connection
-
-                        Nothing ->
-                            case Screen.over model.screen of
-                                Just (Over.Host hostResult) ->
-                                    hostResult.rematch.session.connection
-
-                                Just (Over.Guest guestResult) ->
-                                    guestResult.session.connection
-
-                                _ ->
-                                    case Screen.lobby model.screen of
-                                        Just l ->
-                                            l.connection
-
-                                        Nothing ->
-                                            Conn.idle
+            Screen.presence model.screen
+                |> Maybe.map .connection
+                |> Maybe.withDefault Conn.idle
 
         leaveCmd =
             case Conn.role connection of
@@ -377,21 +372,8 @@ applyGuestLink msgs model out =
     case out of
         GuestLink.Stay guest1 gcmd extra ->
             let
-                prevGuest =
-                    case Screen.guest model.screen of
-                        Just g ->
-                            Just g
-
-                        Nothing ->
-                            case Screen.over model.screen of
-                                Just (Over.Guest result) ->
-                                    Just (Over.hydrateGuest result)
-
-                                _ ->
-                                    Nothing
-
                 ( m2, cmd ) =
-                    TableDriver.applyGuest model prevGuest guest1 gcmd msgs.guest
+                    TableDriver.applyGuest model (Screen.currentGuest model.screen) guest1 gcmd msgs.guest
             in
             ( m2, Cmd.batch [ cmd, extra ] )
 
@@ -413,17 +395,12 @@ applyGuestLink msgs model out =
 
 isOnlineGuest : Root -> Bool
 isOnlineGuest model =
-    case Screen.lobby model.screen of
-        Just l ->
-            Conn.role l.connection == Just Guest
+    case Screen.presence model.screen of
+        Just p ->
+            Conn.role p.connection == Just Guest
 
         Nothing ->
-            case Screen.guest model.screen of
-                Just g ->
-                    Conn.role g.connection == Just Guest
-
-                Nothing ->
-                    False
+            False
 
 
 isSettingsMsg : Setup.Msg -> Bool

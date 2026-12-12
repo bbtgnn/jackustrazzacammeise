@@ -30,8 +30,8 @@ import Html exposing (Html, button, div, h2, li, main_, ol, p, text)
 import Html.Attributes as Attr
 import Html.Events as Events
 import Online.Host as Host
+import Online.Presence as OnlinePresence
 import Online.Protocol exposing (Snapshot)
-import Online.Session as OnlineSession
 import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
@@ -54,7 +54,7 @@ type alias LocalResult =
 {-| Fields HostLink.rematch needs besides Result.match (seat names / presence plans).
 -}
 type alias RematchSeed =
-    { session : OnlineSession.Model
+    { presence : OnlinePresence.Presence
     , bindings : List Host.Binding
     , cpuFill : Int
     , scheduleId : Int
@@ -74,7 +74,7 @@ type alias GuestResult =
     { winnerName : Maybe String
     , snap : Maybe Snapshot
     , fxOverlay : Overlay
-    , session : OnlineSession.Model
+    , presence : OnlinePresence.Presence
     }
 
 
@@ -100,7 +100,7 @@ fromHost host =
         , match = host.match
         , fxOverlay = host.fxOverlay
         , rematch =
-            { session = HostTable.sessionOf host
+            { presence = host.presence
             , bindings = host.bindings
             , cpuFill = host.cpuFill
             , scheduleId = host.scheduleId
@@ -115,7 +115,7 @@ fromGuest guest =
         { winnerName = guest.winnerName
         , snap = guest.guest.snap
         , fxOverlay = guest.fxOverlay
-        , session = GuestTable.sessionOf guest
+        , presence = guest.presence
         }
 
 
@@ -128,7 +128,11 @@ hydrateHost result =
             result.rematch
 
         base =
-            HostTable.withSession seed.session HostTable.emptyModel
+            let
+                empty =
+                    HostTable.emptyModel
+            in
+            { empty | presence = seed.presence }
     in
     { base
         | match = result.match
@@ -154,11 +158,11 @@ hydrateGuest result =
                 Nothing ->
                     GuestTable.emptyModel
     in
-    GuestTable.withSession result.session
-        { base
-            | winnerName = result.winnerName
-            , fxOverlay = result.fxOverlay
-        }
+    { base
+        | presence = result.presence
+        , winnerName = result.winnerName
+        , fxOverlay = result.fxOverlay
+    }
 
 
 

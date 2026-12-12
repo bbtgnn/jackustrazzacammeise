@@ -4,17 +4,14 @@ module Page.Table.Guest exposing
     , Effect(..)
     , Model
     , Msg(..)
-    , Session
     , ViewConfig
     , apply
     , effectsToCmd
     , emptyModel
-    , sessionOf
     , step
     , subscriptions
     , update
     , view
-    , withSession
     , withSnapshot
     )
 
@@ -30,20 +27,16 @@ import Fx.Media as Media
 import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html, text)
 import Json.Encode as Encode
-import Online.Connection as Conn exposing (Connection)
+import Online.Connection as Conn
 import Online.Guest as Guest
+import Online.Presence as OnlinePresence
 import Online.Protocol as Protocol
-import Online.Session as OnlineSession
 import Page.Table.Felt as Felt
 import Ports
 import Process
 import Settings exposing (Settings)
 import Task
 import Ui.Dialog as Dialog
-
-
-type alias Session =
-    OnlineSession.Model
 
 
 type alias Model =
@@ -57,13 +50,7 @@ type alias Model =
     , swapSel : Maybe Int
     , log : List String
     , tLeft : Float
-    , connection : Connection
-    , onlineCode : String
-    , onlineStatus : String
-    , hostRetries : Int
-    , remoteHostId : Maybe String
-    , hostGoneArmed : Bool
-    , hostGoneCheck : Int
+    , presence : OnlinePresence.Presence
     }
 
 
@@ -115,44 +102,19 @@ type ApplyOut
     | Invalid
 
 
-idleSession : Session
-idleSession =
-    OnlineSession.idle
-
-
 emptyModel : Model
 emptyModel =
-    withSession idleSession
-        { guest = Guest.init
-        , fxOverlay = Overlay.emptyOverlay
-        , fxGen = 0
-        , slapId = Nothing
-        , winnerName = Nothing
-        , paused = False
-        , menuOpen = False
-        , swapSel = Nothing
-        , log = []
-        , tLeft = 0
-        , connection = Conn.idle
-        , onlineCode = ""
-        , onlineStatus = ""
-        , hostRetries = 0
-        , remoteHostId = Nothing
-        , hostGoneArmed = False
-        , hostGoneCheck = 0
-        }
-
-
-withSession : Session -> Model -> Model
-withSession s model =
-    { model
-        | connection = s.connection
-        , onlineCode = s.onlineCode
-        , onlineStatus = s.onlineStatus
-        , hostRetries = s.hostRetries
-        , remoteHostId = s.remoteHostId
-        , hostGoneArmed = s.hostGoneArmed
-        , hostGoneCheck = s.hostGoneCheck
+    { guest = Guest.init
+    , fxOverlay = Overlay.emptyOverlay
+    , fxGen = 0
+    , slapId = Nothing
+    , winnerName = Nothing
+    , paused = False
+    , menuOpen = False
+    , swapSel = Nothing
+    , log = []
+    , tLeft = 0
+    , presence = OnlinePresence.idle
     }
 
 
@@ -168,18 +130,6 @@ withSnapshot snap =
         , tLeft = snap.tl
         , paused = snap.pa
         , log = snap.lg
-    }
-
-
-sessionOf : Model -> Session
-sessionOf model =
-    { connection = model.connection
-    , onlineCode = model.onlineCode
-    , onlineStatus = model.onlineStatus
-    , hostRetries = model.hostRetries
-    , remoteHostId = model.remoteHostId
-    , hostGoneArmed = model.hostGoneArmed
-    , hostGoneCheck = model.hostGoneCheck
     }
 
 
@@ -476,14 +426,14 @@ viewSnap : ViewConfig msg -> Model -> Protocol.Snapshot -> Html msg
 viewSnap cfg model snap =
     let
         meId =
-            Maybe.withDefault "" (Conn.me model.connection)
+            Maybe.withDefault "" (Conn.me model.presence.connection)
 
         codeLabel =
-            Maybe.withDefault model.onlineCode (Conn.code model.connection)
+            Maybe.withDefault model.presence.onlineCode (Conn.code model.presence.connection)
                 |> String.toUpper
 
         peersN =
-            List.length (Conn.peers model.connection)
+            List.length (Conn.peers model.presence.connection)
 
         netNote =
             "Online · tavolo "

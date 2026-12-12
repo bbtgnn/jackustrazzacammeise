@@ -77,7 +77,11 @@ sampleLobby =
         l =
             Lobby.init { oname = "Host", seed = 1 }
     in
-    { l | onlineCode = "abcd" }
+    let
+        p =
+            l.presence
+    in
+    { l | presence = { p | onlineCode = "abcd" } }
 
 
 sampleLocal : LocalTable.Model

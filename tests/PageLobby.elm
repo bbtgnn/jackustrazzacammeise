@@ -16,6 +16,15 @@ seeded =
     Lobby.init { oname = "Giò", seed = 42 }
 
 
+withCode : String -> Lobby.Model -> Lobby.Model
+withCode code model =
+    let
+        p =
+            model.presence
+    in
+    { model | presence = { p | onlineCode = code } }
+
+
 tests : Test
 tests =
     describe "Page.Lobby TEA"
@@ -23,8 +32,8 @@ tests =
             \_ ->
                 Expect.all
                     [ \_ -> Expect.equal "Giò" seeded.oname
-                    , \_ -> Expect.equal True (Conn.isIdle seeded.connection)
-                    , \_ -> Expect.equal "" seeded.onlineCode
+                    , \_ -> Expect.equal True (Conn.isIdle seeded.presence.connection)
+                    , \_ -> Expect.equal "" seeded.presence.onlineCode
                     ]
                     ()
         , test "CodeInput lowercases and truncates to 4; Stay" <|
@@ -35,7 +44,7 @@ tests =
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
-                    , \_ -> Expect.equal "abcd" after.onlineCode
+                    , \_ -> Expect.equal "abcd" after.presence.onlineCode
                     ]
                     ()
         , test "NameInput truncates to 12; Stay" <|
@@ -57,37 +66,37 @@ tests =
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
-                    , \_ -> Expect.equal (Just Host) (Conn.role after.connection)
-                    , \_ -> Expect.equal True (Conn.isJoining after.connection)
-                    , \_ -> Expect.equal 4 (String.length after.onlineCode)
+                    , \_ -> Expect.equal (Just Host) (Conn.role after.presence.connection)
+                    , \_ -> Expect.equal True (Conn.isJoining after.presence.connection)
+                    , \_ -> Expect.equal 4 (String.length after.presence.onlineCode)
                     ]
                     ()
         , test "JoinTable with short code sets status and Stay" <|
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update JoinTable { seeded | onlineCode = "ab" }
+                        Lobby.update JoinTable (withCode "ab" seeded)
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
-                    , \_ -> Expect.equal True (Conn.isIdle after.connection)
+                    , \_ -> Expect.equal True (Conn.isIdle after.presence.connection)
                     , \_ ->
                         Expect.equal
                             "Il codice è di 4 caratteri, lo trovi sul telefono di chi ha creato il tavolo."
-                            after.onlineStatus
+                            after.presence.onlineStatus
                     ]
                     ()
         , test "JoinTable with 4-char code starts Guest joining" <|
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update JoinTable { seeded | onlineCode = "wxyz" }
+                        Lobby.update JoinTable (withCode "wxyz" seeded)
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
-                    , \_ -> Expect.equal (Just Guest) (Conn.role after.connection)
-                    , \_ -> Expect.equal True (Conn.isJoining after.connection)
-                    , \_ -> Expect.equal "wxyz" after.onlineCode
+                    , \_ -> Expect.equal (Just Guest) (Conn.role after.presence.connection)
+                    , \_ -> Expect.equal True (Conn.isJoining after.presence.connection)
+                    , \_ -> Expect.equal "wxyz" after.presence.onlineCode
                     ]
                     ()
         , test "LeaveTable from idle returns QuitToSetup" <|

@@ -30,7 +30,6 @@ import Html exposing (Html)
 import Online.Connection as Conn
 import Online.Guest as OnlineGuest
 import Online.Protocol as Protocol
-import Page.Over as Over
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
@@ -57,22 +56,8 @@ guestConfig : Root -> GuestTable.Config
 guestConfig model =
     { settings = model.env.settings
     , me =
-        case Screen.guest model.screen of
-            Just g ->
-                Conn.me g.connection
-
-            Nothing ->
-                case Screen.over model.screen of
-                    Just (Over.Guest result) ->
-                        Conn.me result.session.connection
-
-                    _ ->
-                        case Screen.lobby model.screen of
-                            Just l ->
-                                Conn.me l.connection
-
-                            Nothing ->
-                                Nothing
+        Screen.presence model.screen
+            |> Maybe.andThen (\p -> Conn.me p.connection)
     }
 
 
@@ -505,7 +490,7 @@ setHostSeatAuto on model =
         Just h ->
             let
                 me =
-                    Conn.peers h.connection
+                    Conn.peers h.presence.connection
                         |> List.filter .sameTab
                         |> List.head
                         |> Maybe.map .peer

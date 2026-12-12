@@ -1,7 +1,7 @@
-module Online.Session exposing
+module Online.Presence exposing
     ( GoneCheck(..)
     , JoinResult(..)
-    , Model
+    , Presence
     , armGone
     , checkGone
     , clearWatch
@@ -12,10 +12,10 @@ module Online.Session exposing
     , stepClosed
     )
 
-{-| Online table-room session record + presence policy (host-gone arm/check, join retry).
+{-| Online table-room presence record + policy (host-gone arm/check, join retry).
 
 Distinct from `Domain.Deal` / `Copy` match helpers and `Online.Connection` (network FSM).
-Lobby and Table Host/Guest embed `Model`; HostLink/GuestLink call the policy helpers.
+Lobby and Table Host/Guest embed `Presence`; HostLink/GuestLink call the policy helpers.
 
 -}
 
@@ -28,9 +28,9 @@ import Task
 -- MODEL
 
 
-{-| Session fields that travel Lobby ↔ Host/Guest Table.
+{-| Presence fields that travel Lobby ↔ Host/Guest Table.
 -}
-type alias Model =
+type alias Presence =
     { connection : Connection
     , onlineCode : String
     , onlineStatus : String
@@ -41,7 +41,7 @@ type alias Model =
     }
 
 
-idle : Model
+idle : Presence
 idle =
     { connection = Conn.idle
     , onlineCode = ""
@@ -59,10 +59,10 @@ idle =
 
 {-| Guest peer watch: host present → track id + disarm; host missing after known id → arm 5s debounce.
 -}
-armGone : (Int -> msg) -> Model -> List Conn.PeerInfo -> ( Model, Cmd msg )
-armGone hostGoneMsg model peers =
-    if Conn.role model.connection /= Just Guest then
-        ( model, Cmd.none )
+armGone : (Int -> msg) -> Presence -> List Conn.PeerInfo -> ( Presence, Cmd msg )
+armGone hostGoneMsg presence peers =
+    if Conn.role presence.connection /= Just Guest then
+        ( presence, Cmd.none )
 
     else if Conn.hostPresent peers then
         let
@@ -72,46 +72,46 @@ armGone hostGoneMsg model peers =
                     |> List.head
                     |> Maybe.map .peer
         in
-        ( { model
+        ( { presence
             | remoteHostId = hid
             , hostGoneArmed = False
-            , hostGoneCheck = model.hostGoneCheck + 1
+            , hostGoneCheck = presence.hostGoneCheck + 1
           }
         , Cmd.none
         )
 
-    else if model.remoteHostId /= Nothing && not model.hostGoneArmed then
+    else if presence.remoteHostId /= Nothing && not presence.hostGoneArmed then
         let
             token =
-                model.hostGoneCheck + 1
+                presence.hostGoneCheck + 1
         in
-        ( { model | hostGoneArmed = True, hostGoneCheck = token }
+        ( { presence | hostGoneArmed = True, hostGoneCheck = token }
         , Process.sleep 5000 |> Task.perform (\_ -> hostGoneMsg token)
         )
 
     else
-        ( model, Cmd.none )
+        ( presence, Cmd.none )
 
 
 type GoneCheck
     = Ignore
-    | Disarm Model
-    | Confirmed Model
+    | Disarm Presence
+    | Confirmed Presence
 
 
 {-| After the 5s debounce: stale token → Ignore; host back → Disarm; still gone → Confirmed.
 -}
-checkGone : Int -> Model -> GoneCheck
-checkGone token model =
-    if token /= model.hostGoneCheck || not model.hostGoneArmed then
+checkGone : Int -> Presence -> GoneCheck
+checkGone token presence =
+    if token /= presence.hostGoneCheck || not presence.hostGoneArmed then
         Ignore
 
-    else if Conn.hostPresent (Conn.peers model.connection) then
-        Disarm { model | hostGoneArmed = False }
+    else if Conn.hostPresent (Conn.peers presence.connection) then
+        Disarm { presence | hostGoneArmed = False }
 
     else
         Confirmed
-            { model
+            { presence
                 | hostGoneArmed = False
                 , remoteHostId = Nothing
             }
@@ -122,33 +122,33 @@ checkGone token model =
 
 
 type JoinResult
-    = Retry { session : Model, seed : Int, code : String, name : String }
-    | Fail Model String
+    = Retry { presence : Presence, seed : Int, code : String, name : String }
+    | Fail Presence String
 
 
 {-| Host "taken" retries (&lt;3) with a new code; otherwise idle + status.
 `name` is the display name used for StartJoin / encodeJoin.
 -}
-joinRetry : Maybe Role -> String -> String -> Int -> Model -> JoinResult
-joinRetry role err name seed0 model =
+joinRetry : Maybe Role -> String -> String -> Int -> Presence -> JoinResult
+joinRetry role err name seed0 presence =
     case ( role, err ) of
         ( Just Host, "taken" ) ->
-            if model.hostRetries < 3 then
+            if presence.hostRetries < 3 then
                 let
                     ( code, seed1 ) =
                         randomCode seed0
 
                     connection =
                         Conn.step (StartJoin Host code name) Conn.idle
-                            |> Maybe.withDefault model.connection
+                            |> Maybe.withDefault presence.connection
                 in
                 Retry
-                    { session =
-                        { model
+                    { presence =
+                        { presence
                             | connection = connection
                             , onlineCode = code
                             , onlineStatus = "Mi collego al tavolo…"
-                            , hostRetries = model.hostRetries + 1
+                            , hostRetries = presence.hostRetries + 1
                         }
                     , seed = seed1
                     , code = code
@@ -157,7 +157,7 @@ joinRetry role err name seed0 model =
 
             else
                 Fail
-                    { model
+                    { presence
                         | connection = Conn.idle
                         , onlineStatus = "Non riesco a creare il tavolo, riprova tra poco."
                         , hostRetries = 0
@@ -170,7 +170,7 @@ joinRetry role err name seed0 model =
                     joinFailStatus err
             in
             Fail
-                { model
+                { presence
                     | connection = Conn.idle
                     , onlineStatus = status
                     , hostRetries = 0
@@ -222,27 +222,27 @@ randomCode seed0 =
 
 {-| Clear host-gone watch fields (bump token so in-flight checks ignore).
 -}
-clearWatch : Model -> Model
-clearWatch model =
-    { model
+clearWatch : Presence -> Presence
+clearWatch presence =
+    { presence
         | remoteHostId = Nothing
         , hostGoneArmed = False
-        , hostGoneCheck = model.hostGoneCheck + 1
+        , hostGoneCheck = presence.hostGoneCheck + 1
     }
 
 
 {-| Step connection toward HostGone via HostDeparted or SnapshotClosed; leave unchanged if neither applies.
 -}
-stepClosed : Model -> Model
-stepClosed model =
-    case Conn.step HostDeparted model.connection of
+stepClosed : Presence -> Presence
+stepClosed presence =
+    case Conn.step HostDeparted presence.connection of
         Just gone ->
-            { model | connection = gone }
+            { presence | connection = gone }
 
         Nothing ->
-            case Conn.step SnapshotClosed model.connection of
+            case Conn.step SnapshotClosed presence.connection of
                 Just gone ->
-                    { model | connection = gone }
+                    { presence | connection = gone }
 
                 Nothing ->
-                    model
+                    presence
