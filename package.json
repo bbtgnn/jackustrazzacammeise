@@ -4,7 +4,7 @@
   "private": true,
   "description": "Jack U'Strazze Cammeise — Elm rebuild",
   "scripts": {
-    "sync:public": "mkdir -p dist/js && cp public/index.html dist/index.html && cp public/styles.css dist/styles.css && cp public/js/*.js dist/js/",
+    "sync:public": "mkdir -p dist/ports && cp public/index.html dist/index.html && cp public/styles.css dist/styles.css && cp public/ports/*.js dist/ports/",
     "build": "npm run sync:public && elm make src/Main.elm --optimize --output=dist/elm.js",
     "test": "elm-test",
     "make": "elm make src/Main.elm --output=dist/elm.js",

@@ -8,8 +8,16 @@ port module Ports exposing
     )
 
 {-| Peer (Table wire via PeerRoom), Media (FX), and settings storage.
+
+JS counterparts:
+
+  - `peerCmd` / `peerSub` → `public/ports/peer.js` (`JuscPeerRoom`)
+  - `mediaCmd` → `public/ports/media.js` (`JuscAudioPort`)
+  - `settingsSave` / `settingsLoad` / `settingsLoaded` → `public/ports/settings.js`
+
 `peerCmd` ops: join/leave/presence/emit; `peerSub` events: joined/error/peers/st/act/left.
 HostDeparted comes from PeersChanged debounce in Elm (JS does not emit host-gone).
+
 -}
 
 import Json.Encode as Encode

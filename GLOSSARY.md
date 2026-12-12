@@ -43,3 +43,55 @@ _Avoid_: Modal (UI chrome), dialog (implementation)
 **Connection**:
 The network lifecycle of a Seat at a Table (disconnected → joining → in lobby / in Match → left).
 _Avoid_: Session (overloaded), socket, PeerJS (implementation)
+
+**Presence**:
+The online table-room record and peer/leave policy for a connected Seat (`Online.Presence`).
+_Avoid_: Session (do not use — see guidance below)
+
+**Fx**:
+Pure presentation events derived from Match before→after diffs (`Fx`, `Fx/*`).
+_Avoid_: Effect (Elm Cmd), animation (when you mean the event), SFX alone
+
+**Felt**:
+The projected table chrome and shared view for Local / Host / Guest (`Page.Table.Felt`).
+_Avoid_: Board, canvas, table UI (when you mean this projection)
+
+**Pacing**:
+The shared schedule / AFK / timer clock used by Local and Host table play (`Page.Table.Pacing`).
+_Avoid_: Clock alone, tick loop, scheduler (implementation)
+
+**Oracle**:
+The bundled JS rule monolith at `reference/oracle.html`, used as the parity source of truth.
+_Avoid_: Spec, golden file (tests may cite it), live runtime for the Elm app
+
+**Regolamento**:
+The Prompt stage for pick/play of ranked cards (`Prompt` = Regolamento …).
+_Avoid_: Rulebook screen, specials (broader Match quirks)
+
+**banco**:
+UI/copy name for the Host seat; prefer **Host** in code and docs.
+_Avoid_: Using banco as the primary engineering term
+
+**tris**:
+A cleared-center scoring event / counter on the Match (`Match.tris`); not a “round”.
+_Avoid_: Round, trick (when you mean this clear)
+
+**Route**:
+`App.Route` — screen transition handlers between Setup / Lobby / Table / Over (not URL routing).
+_Avoid_: Router, URL, navigation (browser history)
+
+**TableDriver**:
+`App.TableDriver` — the sole Root↔Table drive/view adapter for Local / Host / Guest table TEA.
+_Avoid_: Sync (old name), page controller
+
+**HostLink**:
+`App.HostLink` — host-side online wiring kept out of page modules.
+_Avoid_: HostOut (old name), HostRules (role helpers, not Root I/O)
+
+**GuestLink**:
+`App.GuestLink` — guest-side online wiring / `Outcome` kept out of page modules.
+_Avoid_: GuestOut (old name), GuestMirror (Snapshot apply helpers, not Root I/O)
+
+### Session guidance
+
+**Do not use Session.** Network room state → **Presence** (`Online.Presence`; was `Online.Session` / nested session fields). Match start/shuffle helpers → **Deal** (`Domain.Deal.startMatch` / `shuffleDeck`; was Local.Session deal helpers). Connection still lists Session under `_Avoid_`.

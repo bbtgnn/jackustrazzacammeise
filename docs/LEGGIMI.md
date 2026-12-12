@@ -16,4 +16,4 @@ Come si gioca online (sito Pages JS):
 - Serve internet. Se su rete mobile non si collega, provate col Wi-Fi.
 
 Oracle/riferimento regole:
-- oracle/index.html (monolite di riferimento in questo repo)
+- reference/oracle.html (monolite di riferimento in questo repo)

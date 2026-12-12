@@ -4,7 +4,7 @@ module Domain.Deal exposing
     , startMatch
     )
 
-{-| Deal wiring + Session LCG shuffle (deck order matters for online sync).
+{-| Deal wiring + Deal LCG shuffle (deck order matters for online sync).
 
 RNG lock: keep `1103515245 + 12345`. Do not merge with Domain.Match's lcg.
 
@@ -50,7 +50,7 @@ startMatch cfg =
 
 
 {-| Deterministic Fisher–Yates using a linear congruential seed.
-Session LCG: `1103515245 + 12345` (not Match.lcg).
+Deal LCG: `1103515245 + 12345` (not Match.lcg).
 -}
 shuffleDeck : Int -> List a -> List a
 shuffleDeck seed0 xs =

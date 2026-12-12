@@ -1,6 +1,6 @@
 module Domain.Match.AfkTest exposing (tests)
 
-{-| AFK / autoResolve / CPU helpers (slice 2c) — quirks from oracle/index.html.
+{-| AFK / autoResolve / CPU helpers (slice 2c) — quirks from reference/oracle.html.
 -}
 
 import Domain.Match as Match exposing (Card)

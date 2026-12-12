@@ -1,6 +1,6 @@
 module Domain.Match.SpecialsTest exposing (tests)
 
-{-| Golden sequences for Match specials (slice 2b) — quirks from oracle/index.html.
+{-| Golden sequences for Match specials (slice 2b) — quirks from reference/oracle.html.
 -}
 
 import Domain.Match as Match exposing (Card)

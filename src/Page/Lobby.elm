@@ -8,7 +8,7 @@ module Page.Lobby exposing
     , view
     )
 
-{-| Online Table before Match: create/join, peers, host-gone. Session travels with this screen.
+{-| Online Table before Match: create/join, peers, host-gone. Presence travels with this screen.
 -}
 
 import Html exposing (Html, button, div, h2, input, li, main_, p, section, span, text)
