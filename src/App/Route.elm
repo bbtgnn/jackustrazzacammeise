@@ -1,22 +1,34 @@
 module App.Route exposing
     ( Msgs
+    , gotSeed
+    , guestRequestPause
     , handleLobby
     , handleOver
     , handlePeer
     , handleSetup
+    , hostGoneCheck
+    , hostHeartbeat
     , leaveOnline
+    , motionMsg
+    , quitToSetup
+    , setAuto
+    , setSpeed
+    , settingsLoaded
     )
 
-{-| Screen transition handlers extracted from Main.
+{-| Root I/O + screen transition handlers. Main is Browser.element shell only.
 -}
 
+import Anim.Engine.Transition as Transition
 import App.GuestLink as GuestLink
 import App.HostLink as HostLink
 import App.Screen as Screen exposing (Root)
 import App.TableDriver as TableDriver
 import Json.Decode as Decode
 import Online.Connection as Conn exposing (Role(..))
+import Online.GuestMirror as OnlineGuest
 import Online.Presence as OnlinePresence
+import Online.Protocol as Protocol
 import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup
@@ -24,7 +36,8 @@ import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
-import Settings
+import Settings exposing (Speed)
+import Time
 
 
 type alias Msgs msg =
@@ -336,6 +349,157 @@ handlePeer msgs value model =
         ( model, Cmd.none )
 
 
+settingsLoaded : Decode.Value -> Root -> ( Root, Cmd msg )
+settingsLoaded value model =
+    case Decode.decodeValue Settings.decoder value of
+        Ok s ->
+            let
+                env =
+                    model.env
+
+                settings =
+                    Settings.clampRoster (List.length s.players) s
+            in
+            ( { model
+                | env = { env | settings = settings }
+                , screen =
+                    case Screen.setupModel model.screen of
+                        Just setup0 ->
+                            Screen.setup
+                                { setup0
+                                    | settings = settings
+                                    , mode =
+                                        if s.mode == "online" then
+                                            Setup.Online
+
+                                        else
+                                            Setup.Local
+                                }
+
+                        Nothing ->
+                            model.screen
+              }
+            , Cmd.none
+            )
+
+        Err _ ->
+            ( model, Cmd.none )
+
+
+gotSeed : Time.Posix -> Root -> ( Root, Cmd msg )
+gotSeed posix model =
+    let
+        env =
+            model.env
+    in
+    ( { model | env = { env | seed = Time.posixToMillis posix } }, Cmd.none )
+
+
+setSpeed : Speed -> Root -> ( Root, Cmd msg )
+setSpeed speed model =
+    persist (mapSettings (\s -> { s | speed = speed }) model)
+
+
+setAuto : Bool -> Root -> Msgs msg -> ( Root, Cmd msg )
+setAuto auto model msgs =
+    TableDriver.setAuto auto model msgs.local msgs.host
+
+
+quitToSetup : Root -> ( Root, Cmd msg )
+quitToSetup model =
+    ( { model
+        | screen =
+            Screen.quit { mode = Setup.Local, settings = model.env.settings } model.screen
+                |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
+      }
+    , Cmd.none
+    )
+
+
+guestRequestPause : Root -> Msgs msg -> ( Root, Cmd msg )
+guestRequestPause model msgs =
+    case Screen.guest model.screen of
+        Just guest0 ->
+            let
+                ( m2, cmd ) =
+                    TableDriver.applyGuest model (Just guest0) { guest0 | menuOpen = False } Cmd.none msgs.guest
+            in
+            ( m2, Cmd.batch [ cmd, Ports.peerCmd (OnlineGuest.encodeEmitAct Protocol.Pause) ] )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+hostHeartbeat : Time.Posix -> Root -> Msgs msg -> ( Root, Cmd msg )
+hostHeartbeat posix model msgs =
+    case Screen.host model.screen of
+        Just host0 ->
+            case HostLink.heartbeat (TableDriver.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
+                Just ( host1, cmd ) ->
+                    TableDriver.applyHost model (Just host0) host1 cmd msgs.host
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+hostGoneCheck : Int -> Root -> Msgs msg -> ( Root, Cmd msg )
+hostGoneCheck token model msgs =
+    let
+        guest0 =
+            case Screen.guest model.screen of
+                Just g ->
+                    Just g
+
+                Nothing ->
+                    case Screen.over model.screen of
+                        Just (Over.Guest result) ->
+                            Just (Over.hydrateGuest result)
+
+                        _ ->
+                            Nothing
+    in
+    case guest0 of
+        Just g0 ->
+            case GuestLink.checkHostGone model.env.settings model.env.seed token g0 of
+                GuestLink.Stay g1 gcmd extra ->
+                    let
+                        ( m2, cmd ) =
+                            TableDriver.applyGuest model (Just g0) g1 gcmd msgs.guest
+                    in
+                    ( m2, Cmd.batch [ cmd, extra ] )
+
+                GuestLink.BackToLobby lobby ->
+                    ( { model
+                        | screen =
+                            Screen.enterLobby lobby model.screen
+                                |> Maybe.withDefault
+                                    (Screen.setup Setup.init
+                                        |> Screen.enterLobby lobby
+                                        |> Maybe.withDefault (Screen.setup Setup.init)
+                                    )
+                      }
+                    , Cmd.none
+                    )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+motionMsg : Transition.AnimMsg -> Root -> ( Root, Cmd msg )
+motionMsg animMsg model =
+    let
+        env =
+            model.env
+
+        ( motion, _ ) =
+            Transition.update animMsg env.motion
+    in
+    ( { model | env = { env | motion = motion } }, Cmd.none )
+
+
 leaveOnline : Root -> Msgs msg -> ( Root, Cmd msg )
 leaveOnline model msgs =
     let
@@ -445,3 +609,17 @@ isSettingsMsg msg =
 
         _ ->
             False
+
+
+mapSettings : (Settings.Settings -> Settings.Settings) -> Root -> Root
+mapSettings f model =
+    let
+        env =
+            model.env
+    in
+    { model | env = { env | settings = f env.settings } }
+
+
+persist : Root -> ( Root, Cmd msg )
+persist model =
+    ( model, Ports.settingsSave (Settings.encode model.env.settings) )

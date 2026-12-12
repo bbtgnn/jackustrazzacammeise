@@ -1,20 +1,17 @@
 module Main exposing (Msg(..), init, main, update, view)
 
-{-| Thin shell: Browser.element + Env/Screen routing + port subscriptions.
+{-| Thin shell: Browser.element + Msg tags + subscriptions + view wiring.
+Root I/O policy lives in App.Route.
 -}
 
 import Anim.Engine.Transition as Transition
 import App.Env as Env exposing (Env)
-import App.GuestLink as GuestLink
-import App.HostLink as HostLink
 import App.Route as Route
 import App.Screen as Screen
 import App.TableDriver as TableDriver
 import Browser
 import Html exposing (Html, text)
 import Json.Decode as Decode
-import Online.GuestMirror as OnlineGuest
-import Online.Protocol as Protocol
 import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup
@@ -115,157 +112,37 @@ update msg model =
             Route.handleOver msgs overMsg model
 
         SettingsLoaded value ->
-            case Decode.decodeValue Settings.decoder value of
-                Ok s ->
-                    let
-                        env =
-                            model.env
-
-                        settings =
-                            Settings.clampRoster (List.length s.players) s
-                    in
-                    ( { model
-                        | env = { env | settings = settings }
-                        , screen =
-                            case Screen.setupModel model.screen of
-                                Just setup0 ->
-                                    Screen.setup
-                                        { setup0
-                                            | settings = settings
-                                            , mode =
-                                                if s.mode == "online" then
-                                                    Setup.Online
-
-                                                else
-                                                    Setup.Local
-                                        }
-
-                                Nothing ->
-                                    model.screen
-                      }
-                    , Cmd.none
-                    )
-
-                Err _ ->
-                    ( model, Cmd.none )
+            Route.settingsLoaded value model
 
         GotSeed posix ->
-            let
-                env =
-                    model.env
-            in
-            ( { model | env = { env | seed = Time.posixToMillis posix } }, Cmd.none )
+            Route.gotSeed posix model
 
         SetSpeed speed ->
-            persist (mapSettings (\s -> { s | speed = speed }) model)
+            Route.setSpeed speed model
 
         SetAuto auto ->
-            TableDriver.setAuto auto model LocalMsg HostMsg
+            Route.setAuto auto model msgs
 
         QuitToSetup ->
-            ( { model
-                | screen =
-                    Screen.quit { mode = Setup.Local, settings = model.env.settings } model.screen
-                        |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
-              }
-            , Cmd.none
-            )
+            Route.quitToSetup model
 
         LeaveTable ->
             Route.leaveOnline model msgs
 
         GuestRequestPause ->
-            case Screen.guest model.screen of
-                Just guest0 ->
-                    let
-                        ( m2, cmd ) =
-                            TableDriver.applyGuest model (Just guest0) { guest0 | menuOpen = False } Cmd.none GuestMsg
-                    in
-                    ( m2, Cmd.batch [ cmd, Ports.peerCmd (OnlineGuest.encodeEmitAct Protocol.Pause) ] )
-
-                Nothing ->
-                    ( model, Cmd.none )
+            Route.guestRequestPause model msgs
 
         HostHeartbeat posix ->
-            case Screen.host model.screen of
-                Just host0 ->
-                    case HostLink.heartbeat (TableDriver.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
-                        Just ( host1, cmd ) ->
-                            TableDriver.applyHost model (Just host0) host1 cmd HostMsg
-
-                        Nothing ->
-                            ( model, Cmd.none )
-
-                Nothing ->
-                    ( model, Cmd.none )
+            Route.hostHeartbeat posix model msgs
 
         PeerMsg value ->
             Route.handlePeer msgs value model
 
         HostGoneCheck token ->
-            let
-                guest0 =
-                    case Screen.guest model.screen of
-                        Just g ->
-                            Just g
-
-                        Nothing ->
-                            case Screen.over model.screen of
-                                Just (Over.Guest result) ->
-                                    Just (Over.hydrateGuest result)
-
-                                _ ->
-                                    Nothing
-            in
-            case guest0 of
-                Just g0 ->
-                    case GuestLink.checkHostGone model.env.settings model.env.seed token g0 of
-                        GuestLink.Stay g1 gcmd extra ->
-                            let
-                                ( m2, cmd ) =
-                                    TableDriver.applyGuest model (Just g0) g1 gcmd GuestMsg
-                            in
-                            ( m2, Cmd.batch [ cmd, extra ] )
-
-                        GuestLink.BackToLobby lobby ->
-                            ( { model
-                                | screen =
-                                    Screen.enterLobby lobby model.screen
-                                        |> Maybe.withDefault
-                                            (Screen.setup Setup.init
-                                                |> Screen.enterLobby lobby
-                                                |> Maybe.withDefault (Screen.setup Setup.init)
-                                            )
-                              }
-                            , Cmd.none
-                            )
-
-                Nothing ->
-                    ( model, Cmd.none )
+            Route.hostGoneCheck token model msgs
 
         MotionMsg animMsg ->
-            let
-                env =
-                    model.env
-
-                ( motion, _ ) =
-                    Transition.update animMsg env.motion
-            in
-            ( { model | env = { env | motion = motion } }, Cmd.none )
-
-
-mapSettings : (Settings.Settings -> Settings.Settings) -> Model -> Model
-mapSettings f model =
-    let
-        env =
-            model.env
-    in
-    { model | env = { env | settings = f env.settings } }
-
-
-persist : Model -> ( Model, Cmd Msg )
-persist model =
-    ( model, Ports.settingsSave (Settings.encode model.env.settings) )
+            Route.motionMsg animMsg model
 
 
 subscriptions : Model -> Sub Msg
