@@ -26,10 +26,7 @@ Pure loop is `apply`/`step` + Effect; `update` maps EmitAct/Media → Cmd.
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
 import Browser.Events
-import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
-import Html as Html
-import Html.Attributes as Attr
-import Html.Events as Events
+import Html exposing (Html, text)
 import Json.Encode as Encode
 import Local.Fx as Fx
 import Local.Session as Session
@@ -38,7 +35,7 @@ import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Role(..))
 import Online.Guest as Guest
 import Online.Protocol as Protocol
-import Page.Table.Shared as Shared
+import Page.Table.Felt as Felt
 import Ports
 import Process
 import Task
@@ -599,18 +596,6 @@ viewSnap cfg model snap =
         meId =
             Maybe.withDefault "" (Conn.me model.connection)
 
-        n =
-            List.length snap.pl
-
-        me =
-            Guest.mySeat meId snap |> Maybe.withDefault 0
-
-        myWait =
-            snap.w >= 0 && Guest.mine meId snap.w snap
-
-        displayTl =
-            model.guest.displayTl
-
         codeLabel =
             Maybe.withDefault model.onlineCode (Conn.code model.connection)
                 |> String.toUpper
@@ -618,480 +603,54 @@ viewSnap cfg model snap =
         peersN =
             List.length (Conn.peers model.connection)
 
-        fxChrome =
-            { fxOverlay = model.fxOverlay
-            , motion = cfg.motion
-            , reducedMotion = cfg.reducedMotion
-            , settingsTk = cfg.settings.tk
+        netNote =
+            "Online · tavolo "
+                ++ codeLabel
+                ++ " · "
+                ++ String.fromInt peersN
+                ++ (if peersN == 1 then
+                        " collegato"
+
+                    else
+                        " collegati"
+                   )
+                ++ (if Guest.mySeat meId snap == Nothing then
+                        " · stai guardando"
+
+                    else
+                        ""
+                   )
+    in
+    Felt.view (feltConfig cfg)
+        (Felt.fromSnapshot
+            { snap = snap
+            , meId = meId
+            , displayTl = model.guest.displayTl
+            , slapId = model.slapId
+            , menuOpen = model.menuOpen
+            , swapSel = model.swapSel
+            , fxOverlay = model.fxOverlay
+            , netNote = netNote
             }
-    in
-    main_ [ Attr.id "game", Attr.class "shell game" ]
-        [ header [ Attr.class "top" ]
-            [ div [ Attr.class "tbox" ]
-                [ span
-                    [ Attr.id "tm"
-                    , Attr.classList [ ( "low", displayTl <= 30 && not snap.ov ) ]
-                    ]
-                    [ text
-                        (if snap.ph == "timer" || snap.te then
-                            "0:00"
-
-                         else
-                            Session.formatTimer (floor displayTl)
-                        )
-                    ]
-                , small [ Attr.id "tx" ]
-                    [ text (String.fromInt snap.x ++ " da scartare") ]
-                ]
-            , button [ Attr.type_ "button", Attr.id "pause", Attr.class "ic", Attr.attribute "aria-label" "Pausa e menu", Events.onClick (cfg.toMsg PauseMenu) ] [ text "II" ]
-            ]
-        , div [ Attr.id "felt", Attr.class "felt" ]
-            (List.indexedMap (guestSeatChip cfg model snap n me meId) snap.pl
-                ++ [ div [ Attr.class "mid" ]
-                        [ div [ Attr.id "pile", Attr.class "pile" ]
-                            (if List.isEmpty snap.top then
-                                [ div [ Attr.class "empty" ] [ text "mazzo\nvuoto" ] ]
-
-                             else
-                                List.indexedMap (\i c -> Shared.viewCardArr model.slapId c i) snap.top
-                            )
-                        , div [ Attr.id "cnt", Attr.class "cnt" ]
-                            [ text
-                                (String.fromInt snap.cn
-                                    ++ (if snap.cn == 1 then
-                                            " carta al centro"
-
-                                        else
-                                            " carte al centro"
-                                       )
-                                    ++ (if snap.bu > 0 then
-                                            " · " ++ String.fromInt snap.bu ++ " bruciate"
-
-                                        else
-                                            ""
-                                       )
-                                )
-                            ]
-                        ]
-                   ]
-                ++ Shared.takeFlyNodes fxChrome n me
-            )
-        , div
-            [ Attr.id "claim"
-            , Attr.classList [ ( "claim", True ), ( "hot", snap.hot ) ]
-            ]
-            [ text snap.cl ]
-        , ol [ Attr.id "log", Attr.class "log" ]
-            (List.map (\line -> li [] [ text line ]) snap.lg)
-        , button
-            [ Attr.type_ "button"
-            , Attr.id "act"
-            , Attr.class "act"
-            , Attr.disabled (not myWait || snap.pa || model.menuOpen)
-            , Events.onClick (cfg.toMsg HumanTap)
-            ]
-            [ span [ Attr.class "back" ] []
-            , span [ Attr.class "al" ]
-                [ b [ Attr.id "aw" ]
-                    [ text
-                        (if myWait then
-                            "Tocca a te!"
-
-                         else if snap.ov then
-                            "Partita finita"
-
-                         else if snap.ph == "timer" then
-                            "Scarto del timer"
-
-                         else if snap.ph == "jack" then
-                            "Scarti del Jack Rosso"
-
-                         else
-                            case List.drop snap.tu snap.pl |> List.head of
-                                Just p ->
-                                    "Turno di " ++ p.n
-
-                                Nothing ->
-                                    ""
-                        )
-                    ]
-                , small [ Attr.id "as" ]
-                    [ text
-                        (if myWait then
-                            if String.isEmpty snap.ws then
-                                "Tocca per scartare"
-
-                            else
-                                snap.ws
-
-                         else if snap.pa then
-                            "In pausa"
-
-                         else if snap.md then
-                            "Si aspetta una scelta…"
-
-                         else
-                            case List.drop snap.tu snap.pl |> List.head of
-                                Just p ->
-                                    if p.cpu then
-                                        "Gioca la CPU…"
-
-                                    else if snap.w >= 0 then
-                                        "Aspettiamo che scarti…"
-
-                                    else
-                                        ""
-
-                                Nothing ->
-                                    ""
-                        )
-                    ]
-                ]
-            , span [ Attr.id "ac", Attr.class "acn" ]
-                [ text
-                    (case List.drop (if myWait then snap.w else snap.tu) snap.pl |> List.head of
-                        Just p ->
-                            if p.c >= 0 then
-                                String.fromInt p.c
-
-                            else
-                                ""
-
-                        Nothing ->
-                            ""
-                    )
-                ]
-            , span [ Attr.id "acb" ] [ text "" ]
-            ]
-        , p [ Attr.id "net", Attr.class "note" ]
-            [ text
-                ("Online · tavolo "
-                    ++ codeLabel
-                    ++ " · "
-                    ++ String.fromInt peersN
-                    ++ (if peersN == 1 then
-                            " collegato"
-
-                        else
-                            " collegati"
-                       )
-                    ++ (if Guest.mySeat meId snap == Nothing then
-                            " · stai guardando"
-
-                        else
-                            ""
-                       )
-                )
-            ]
-        , Shared.fxOverlays fxChrome cfg.motionMsg
-        , guestPromptOverlay cfg model snap meId
-        , if snap.pa && not model.menuOpen then
-            guestPauseOverlay cfg model snap meId
-
-          else
-            text ""
-        , if model.menuOpen then
-            guestMenuOverlay cfg model snap meId
-
-          else
-            text ""
-        ]
-
-
-guestSeatChip : ViewConfig msg -> Model -> Protocol.Snapshot -> Int -> Int -> String -> Int -> Protocol.SeatView -> Html msg
-guestSeatChip cfg model snap n me meId i seat =
-    let
-        pos =
-            Fx.seatPct n me i
-
-        alive =
-            seat.c >= 0
-
-        layers =
-            if alive && seat.c > 0 then
-                min 12 (ceiling (toFloat seat.c / 4))
-
-            else
-                0
-
-        canTap =
-            snap.w == i && Guest.mine meId i snap && not snap.pa
-
-        takeHere =
-            case model.fxOverlay.take of
-                Just t ->
-                    t.owner == i
-
-                Nothing ->
-                    False
-
-        takeN =
-            case model.fxOverlay.take of
-                Just t ->
-                    t.n
-
-                Nothing ->
-                    0
-    in
-    div
-        ([ Attr.classList
-            [ ( "seat", True )
-            , ( "hum", not seat.cpu )
-            , ( "me", Guest.mine meId i snap )
-            , ( "turn", alive && i == snap.tu && not snap.ov )
-            , ( "out", not alive )
-            , ( "mine", canTap )
-            , ( "got", takeHere )
-            ]
-         , Attr.attribute "data-seat" (String.fromInt i)
-         , Attr.style "left" (String.fromFloat pos.x ++ "%")
-         , Attr.style "top" (String.fromFloat pos.y ++ "%")
-         ]
-            ++ (if canTap then
-                    [ Events.onClick (cfg.toMsg HumanTap) ]
-
-                else
-                    []
-               )
         )
-        [ div
-            [ Attr.classList
-                [ ( "dk", True )
-                , ( "none", layers == 0 )
-                ]
-            ]
-            (List.range 0 (layers - 1)
-                |> List.map (\k -> Html.node "i" [ Attr.style "--k" (String.fromInt k) ] [])
-            )
-        , if takeHere then
-            span [ Attr.class "fl" ] [ text ("+" ++ String.fromInt takeN) ]
-
-          else
-            text ""
-        , div [ Attr.class "np" ]
-            [ span [ Attr.class "nm" ] [ text seat.n ]
-            , span [ Attr.class "ct" ]
-                [ text
-                    (if alive then
-                        String.fromInt seat.c
-
-                     else
-                        "fuori"
-                    )
-                ]
-            , span [ Attr.class "cdw" ] [ text "" ]
-            ]
-        ]
 
 
-guestPromptOverlay : ViewConfig msg -> Model -> Protocol.Snapshot -> String -> Html msg
-guestPromptOverlay cfg model snap meId =
-    case snap.pr of
-        Nothing ->
-            text ""
-
-        Just pr ->
-            let
-                seat =
-                    case pr of
-                        Protocol.PromptReg r ->
-                            r.seat
-
-                        Protocol.PromptSwap s ->
-                            s.seat
-            in
-            if not (Guest.mine meId seat snap) || snap.pa || model.menuOpen then
-                text ""
-
-            else
-                case pr of
-                    Protocol.PromptReg r ->
-                        let
-                            d =
-                                Ui.dialogSpec "prompt-rg-title"
-                        in
-                        div [ Attr.class "ov" ]
-                            [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                                [ Shared.dialogTitle d "Carta Regolamento"
-                                , case r.stage of
-                                    "pick" ->
-                                        div []
-                                            [ p []
-                                                [ text
-                                                    ("Pesca da "
-                                                        ++ Maybe.withDefault "?" r.tn
-                                                        ++ (case r.left of
-                                                                Just left ->
-                                                                    " (" ++ String.fromInt left ++ " rimaste)"
-
-                                                                Nothing ->
-                                                                    ""
-                                                           )
-                                                    )
-                                                ]
-                                            , div [ Attr.class "backs" ]
-                                                (List.range 0 (Maybe.withDefault 0 r.tc - 1)
-                                                    |> List.map
-                                                        (\idx ->
-                                                            button
-                                                                [ Attr.type_ "button"
-                                                                , Attr.class "bk"
-                                                                , Attr.attribute "aria-label" (Ui.regBackLabel idx)
-                                                                , Events.onClick (cfg.toMsg (PickTarget idx))
-                                                                ]
-                                                                [ small [] [ text (String.fromInt (idx + 1)) ] ]
-                                                        )
-                                                )
-                                            ]
-
-                                    _ ->
-                                        div []
-                                            [ p [] [ text "Scegli quale carta giocare" ]
-                                            , div [ Attr.class "pick" ]
-                                                (List.indexedMap
-                                                    (\idx ( card, from ) ->
-                                                        button
-                                                            [ Attr.type_ "button"
-                                                            , Attr.class "pk"
-                                                            , Attr.attribute "aria-label" ("Gioca carta da " ++ from)
-                                                            , Events.onClick (cfg.toMsg (PlayDrawnCard idx))
-                                                            ]
-                                                            [ Shared.viewCardArr Nothing card 0
-                                                            , small [] [ text from ]
-                                                            ]
-                                                    )
-                                                    r.cards
-                                                )
-                                            ]
-                                ]
-                            ]
-
-                    Protocol.PromptSwap sp ->
-                        let
-                            d =
-                                Ui.dialogSpec "prompt-swap-title"
-                        in
-                        div [ Attr.class "ov" ]
-                            [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                                [ Shared.dialogTitle d "Jack Rosso"
-                                , p [] [ text "Tocca due mazzi per scambiarli, poi Fatto." ]
-                                , div [ Attr.class "sw" ]
-                                    (List.map
-                                        (\j ->
-                                            let
-                                                selected =
-                                                    model.swapSel == Just j
-
-                                                nm =
-                                                    List.drop j snap.pl
-                                                        |> List.head
-                                                        |> Maybe.map .n
-                                                        |> Maybe.withDefault "?"
-
-                                                count =
-                                                    List.drop j snap.pl
-                                                        |> List.head
-                                                        |> Maybe.map .c
-                                                        |> Maybe.withDefault 0
-                                            in
-                                            button
-                                                [ Attr.type_ "button"
-                                                , Attr.classList [ ( "swb", True ), ( "sel", selected ) ]
-                                                , Attr.attribute "aria-label" (Ui.swapDeckLabel nm)
-                                                , Attr.attribute "aria-pressed"
-                                                    (if selected then
-                                                        "true"
-
-                                                     else
-                                                        "false"
-                                                    )
-                                                , Events.onClick (cfg.toMsg (SwapToggle j))
-                                                ]
-                                                [ span [] [ text nm ]
-                                                , b [] [ text (String.fromInt count) ]
-                                                ]
-                                        )
-                                        sp.el
-                                    )
-                                , button [ Attr.type_ "button", Attr.class "big", Events.onClick (cfg.toMsg SwapFinish) ] [ text "Fatto" ]
-                                ]
-                            ]
-
-
-guestPauseOverlay : ViewConfig msg -> Model -> Protocol.Snapshot -> String -> Html msg
-guestPauseOverlay cfg model snap meId =
-    let
-        d =
-            Ui.dialogSpec "pause-title"
-
-        minePz =
-            snap.pi >= 0 && Guest.mine meId snap.pi snap
-    in
-    div [ Attr.class "ov" ]
-        [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-            [ Shared.dialogTitle d "Pausa"
-            , p []
-                [ text
-                    (if String.isEmpty snap.pz then
-                        "Partita in pausa. Si riparte da sola entro 10 secondi."
-
-                     else
-                        snap.pz ++ " ha messo in pausa. Si riparte da sola entro 10 secondi."
-                    )
-                ]
-            , if minePz then
-                button [ Attr.type_ "button", Attr.class "big", Events.onClick (cfg.toMsg Resume) ] [ text "Riprendi" ]
-
-              else
-                text ""
-            ]
-        ]
-
-
-guestMenuOverlay : ViewConfig msg -> Model -> Protocol.Snapshot -> String -> Html msg
-guestMenuOverlay cfg model snap meId =
-    let
-        d =
-            Ui.dialogSpec "pause-title"
-
-        my =
-            Guest.mySeat meId snap
-
-        au =
-            case my of
-                Just i ->
-                    List.drop i snap.pl |> List.head |> Maybe.map .au |> Maybe.withDefault False
-
-                Nothing ->
-                    False
-    in
-    div [ Attr.class "ov" ]
-        [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-            [ Shared.dialogTitle d "Menu"
-            , case my of
-                Just _ ->
-                    div [ Attr.class "opt" ]
-                        [ span [] [ text "Autoplay" ]
-                        , div [ Attr.class "seg" ]
-                            [ Shared.segBool False "Tocchi tu" (not au) (cfg.setAuto False)
-                            , Shared.segBool True "Automatico" au (cfg.setAuto True)
-                            ]
-                        ]
-
-                Nothing ->
-                    text ""
-            , p [] [ text "La pausa dura al massimo 10 secondi. Se esci dal tavolo, al tuo posto gioca la CPU." ]
-            , div [ Attr.class "row" ]
-                ((case my of
-                    Just _ ->
-                        [ button [ Attr.type_ "button", Attr.class "big alt", Events.onClick cfg.guestRequestPause ] [ text "Pausa" ] ]
-
-                    Nothing ->
-                        []
-                 )
-                    ++ [ button [ Attr.type_ "button", Attr.class "big", Events.onClick (cfg.toMsg DismissMenu) ] [ text "Resta" ]
-                       , button [ Attr.type_ "button", Attr.class "ghost", Events.onClick cfg.leaveTable ] [ text "Esci dal tavolo" ]
-                       ]
-                )
-            ]
-        ]
+feltConfig : ViewConfig msg -> Felt.Config msg
+feltConfig cfg =
+    { onTap = cfg.toMsg HumanTap
+    , onPauseMenu = cfg.toMsg PauseMenu
+    , onResume = cfg.toMsg Resume
+    , onDismissMenu = cfg.toMsg DismissMenu
+    , onRequestPause = cfg.guestRequestPause
+    , onLeave = cfg.leaveTable
+    , onPickTarget = \i -> cfg.toMsg (PickTarget i)
+    , onPlayDrawn = \i -> cfg.toMsg (PlayDrawnCard i)
+    , onSwapToggle = \i -> cfg.toMsg (SwapToggle i)
+    , onSwapFinish = cfg.toMsg SwapFinish
+    , setSpeed = \_ -> cfg.toMsg DismissMenu
+    , setAuto = cfg.setAuto
+    , settings = cfg.settings
+    , motion = cfg.motion
+    , motionMsg = cfg.motionMsg
+    , reducedMotion = cfg.reducedMotion
+    }

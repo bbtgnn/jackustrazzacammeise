@@ -9,12 +9,9 @@ module Page.Table.Shared exposing
     , fxOverlays
     , segBool
     , speedSeg
-    , takeFlyNodes
-    , viewCard
-    , viewCardArr
     )
 
-{-| Shared card / FX / dialog Html helpers — no Model.
+{-| Shared FX / dialog / settings Html helpers — no Model.
 -}
 
 import Anim.Engine.Transition as Transition
@@ -29,7 +26,6 @@ import Local.Fx as Fx
 import Local.Session as Session
 import Local.Settings exposing (Speed(..))
 import Local.Ui as Ui
-import Online.Protocol as Protocol
 
 
 
@@ -127,69 +123,6 @@ afkModalBar afkLeft =
 
         Just _ ->
             div [ Attr.class "mtb" ] [ afkCountdownBar afkLeft ]
-
-
-
--- Cards
-
-
-viewCard : Maybe Int -> Match.Card -> Int -> Html msg
-viewCard slapId c i =
-    let
-        red =
-            c.suit == "♥" || c.suit == "♦"
-
-        slap =
-            slapId == Just c.id
-
-        cls =
-            String.join " "
-                [ "card"
-                , "slot"
-                , if c.rank == "JK" then
-                    "jk"
-
-                  else if c.rank == "RG" then
-                    "rg"
-
-                  else if red then
-                    "red"
-
-                  else
-                    ""
-                , if c.special then
-                    "sp"
-
-                  else
-                    ""
-                , if slap then
-                    "in"
-
-                  else
-                    ""
-                ]
-
-        label =
-            if c.rank == "JK" then
-                "JOLLY"
-
-            else if c.rank == "RG" then
-                "§"
-
-            else
-                c.rank ++ c.suit
-    in
-    div
-        [ Attr.class cls
-        , Attr.style "--o" (String.fromInt i)
-        , Attr.style "--r" (String.fromInt (modBy 11 (i * 3) - 5) ++ "deg")
-        ]
-        [ text label ]
-
-
-viewCardArr : Maybe Int -> Protocol.CardArr -> Int -> Html msg
-viewCardArr slapId c i =
-    viewCard slapId { id = c.id, rank = c.r, suit = c.suit, special = c.sp } i
 
 
 
@@ -458,48 +391,6 @@ jackpotLetters s step colors =
                         )
                         [ text (String.fromChar ch) ]
             )
-
-
-takeFlyNodes : FxChrome -> Int -> Int -> List (Html msg)
-takeFlyNodes chrome n me =
-    case chrome.fxOverlay.take of
-        Nothing ->
-            []
-
-        Just t ->
-            if not (Fx.takeFlyEnabled chrome.reducedMotion) then
-                []
-
-            else
-                let
-                    target =
-                        Fx.seatPct n me t.owner
-
-                    flyMs =
-                        (Fx.tkMs chrome.settingsTk).fly
-
-                    count =
-                        min 8 (max 1 t.n)
-                in
-                List.range 0 (count - 1)
-                    |> List.map
-                        (\k ->
-                            div
-                                [ Attr.class "fly"
-                                , Attr.style "--tx" (String.fromFloat target.x ++ "%")
-                                , Attr.style "--ty" (String.fromFloat target.y ++ "%")
-                                , Attr.style "--fly" (String.fromInt flyMs ++ "ms")
-                                , Attr.style "--d"
-                                    (String.fromInt
-                                        (round (toFloat (count - 1 - k) * toFloat flyMs * 0.1))
-                                        ++ "ms"
-                                    )
-                                , Attr.style "--rot" (String.fromInt (18 + k * 6) ++ "deg")
-                                ]
-                                [ div [ Attr.class "dk" ]
-                                    [ Html.node "i" [ Attr.style "--k" "0" ] [] ]
-                                ]
-                        )
 
 
 toastLetters : String -> Int -> List (Html msg)
