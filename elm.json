@@ -10,11 +10,14 @@
             "elm/core": "1.0.5",
             "elm/html": "1.0.1",
             "elm/json": "1.1.4",
-            "elm/time": "1.0.0"
+            "elm/time": "1.0.0",
+            "phollyer/elm-motion": "4.0.2"
         },
         "indirect": {
+            "avh4/elm-color": "1.0.0",
             "elm/url": "1.0.0",
-            "elm/virtual-dom": "1.0.6"
+            "elm/virtual-dom": "1.0.6",
+            "elm-community/easing-functions": "2.0.0"
         }
     },
     "test-dependencies": {

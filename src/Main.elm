@@ -1,5 +1,8 @@
 module Main exposing (Model, Msg(..), Mode(..), init, main, update, view)
 
+import Anim.Engine.Transition as Transition
+import Anim.Property.Opacity as Opacity
+import Anim.Property.Scale as Scale
 import Browser
 import Browser.Dom as Dom
 import Browser.Events
@@ -9,6 +12,7 @@ import Html exposing (Html, Attribute, b, br, button, div, h1, h2, header, input
 import Html.Attributes as Attr
 import Html.Events as Events
 import Json.Decode as Decode
+import Local.Fx as Fx
 import Local.Session as Session
 import Local.Settings as Settings exposing (Settings, Speed(..))
 import Local.Ui as Ui
@@ -61,6 +65,10 @@ type alias Model =
     , seed : Int
     , swapSel : Maybe Int
     , winnerName : Maybe String
+    , fxOverlay : Fx.Overlay
+    , fxGen : Int
+    , slapId : Maybe Int
+    , motion : Transition.AnimState
     }
 
 
@@ -92,6 +100,8 @@ type Msg
     | FocusNoOp
     | PeerIgnored
     | MediaIgnored
+    | FxClear Int
+    | MotionMsg Transition.AnimMsg
 
 
 
@@ -113,6 +123,18 @@ init _ =
       , seed = 1
       , swapSel = Nothing
       , winnerName = Nothing
+      , fxOverlay = Fx.emptyOverlay
+      , fxGen = 0
+      , slapId = Nothing
+      , motion =
+            Transition.init
+                [ Opacity.init "toast" 0
+                , Opacity.init "shout" 0
+                , Opacity.init "modal" 1
+                , Scale.init "toast" 1
+                , Scale.init "shout" 1
+                , Scale.init "modal" 1
+                ]
       }
     , Cmd.batch
         [ Ports.settingsLoad ()
@@ -260,6 +282,7 @@ update msg model =
                     , menuOpen = True
                     , afkLeft = Just (toFloat Match.afkMs)
                     , log = pushLog "Pausa (max 10 secondi)." model.log
+                    , motion = animateModal model.motion
                   }
                 , focusId (Ui.dialogSpec "pause-title").focusId
                 )
@@ -279,6 +302,8 @@ update msg model =
                 , swapSel = Nothing
                 , winnerName = Nothing
                 , scheduleId = model.scheduleId + 1
+                , fxOverlay = Fx.emptyOverlay
+                , slapId = Nothing
               }
             , Cmd.none
             )
@@ -312,6 +337,20 @@ update msg model =
 
         MediaIgnored ->
             ( model, Cmd.none )
+
+        FxClear gen ->
+            if gen /= model.fxGen then
+                ( model, Cmd.none )
+
+            else
+                ( { model | fxOverlay = Fx.emptyOverlay }, Cmd.none )
+
+        MotionMsg animMsg ->
+            let
+                ( motion, _ ) =
+                    Transition.update animMsg model.motion
+            in
+            ( { model | motion = motion }, Cmd.none )
 
 
 
@@ -395,6 +434,8 @@ beginMatch model =
         , swapSel = Nothing
         , winnerName = Nothing
         , seed = seed1
+        , fxOverlay = Fx.emptyOverlay
+        , slapId = Nothing
       }
     , schedule sid 900
     )
@@ -454,8 +495,41 @@ afterMatch model m reschedule =
         sid =
             model.scheduleId + 1
 
+        events =
+            case model.match of
+                Just prev ->
+                    Fx.diff prev m
+
+                Nothing ->
+                    []
+
+        gated =
+            Fx.gateSound model.settings.sound events
+
+        hold =
+            Fx.scheduleHold model.settings.tk events
+
         delay =
-            Session.delayMs model.settings.speed (Match.phase m)
+            Session.delayMs model.settings.speed (Match.phase m) + hold
+
+        overlay =
+            Fx.overlayFrom events
+
+        gen =
+            if overlay.toast /= Nothing || overlay.shout /= Nothing then
+                model.fxGen + 1
+
+            else
+                model.fxGen
+
+        showMs =
+            max (Fx.tkMs model.settings.tk).show
+                (if overlay.shout /= Nothing then
+                    1350
+
+                 else
+                    0
+                )
 
         hadPrompt =
             case model.match of
@@ -467,6 +541,38 @@ afterMatch model m reschedule =
 
         promptGone =
             hadPrompt && Match.prompt m == Nothing
+
+        promptAppeared =
+            case model.match of
+                Just prev ->
+                    Match.prompt prev == Nothing && Match.prompt m /= Nothing
+
+                Nothing ->
+                    Match.prompt m /= Nothing
+
+        motion =
+            model.motion
+                |> (\st ->
+                        if overlay.toast /= Nothing then
+                            animateToast st
+
+                        else
+                            st
+                   )
+                |> (\st ->
+                        if overlay.shout /= Nothing then
+                            animateShout st
+
+                        else
+                            st
+                   )
+                |> (\st ->
+                        if promptAppeared || over then
+                            animateModal st
+
+                        else
+                            st
+                   )
 
         schedCmd =
             if over || not reschedule || model.paused then
@@ -481,6 +587,41 @@ afterMatch model m reschedule =
 
             else
                 Cmd.none
+
+        mediaCmd =
+            gated
+                |> Fx.mediaCmds
+                |> List.map Ports.mediaCmd
+                |> Cmd.batch
+
+        clearCmd =
+            if overlay.toast /= Nothing || overlay.shout /= Nothing then
+                Process.sleep (toFloat showMs)
+                    |> Task.perform (\_ -> FxClear gen)
+
+            else
+                Cmd.none
+
+        nextOverlay =
+            if overlay.toast == Nothing && overlay.shout == Nothing then
+                model.fxOverlay
+
+            else
+                { toast =
+                    case overlay.toast of
+                        Just t ->
+                            Just t
+
+                        Nothing ->
+                            model.fxOverlay.toast
+                , shout =
+                    case overlay.shout of
+                        Just w ->
+                            Just w
+
+                        Nothing ->
+                            model.fxOverlay.shout
+                }
     in
     ( { model
         | match = Just m
@@ -494,8 +635,12 @@ afterMatch model m reschedule =
 
             else
                 model.swapSel
+        , fxOverlay = nextOverlay
+        , fxGen = gen
+        , slapId = Fx.slapCardId model.match m
+        , motion = motion
       }
-    , Cmd.batch [ schedCmd, focusCmd ]
+    , Cmd.batch [ schedCmd, focusCmd, mediaCmd, clearCmd ]
     )
 
 
@@ -774,13 +919,15 @@ promptDialog prompt =
             Ui.dialogSpec "prompt-rg-title"
 
 
-dialogAttrs : Ui.DialogSpec -> List (Attribute Msg)
-dialogAttrs d =
+dialogAttrs : Model -> Ui.DialogSpec -> List (Attribute Msg)
+dialogAttrs model d =
     [ Attr.class "modal"
     , Attr.attribute "role" d.role
     , Attr.attribute "aria-modal" d.ariaModal
     , Attr.attribute "aria-labelledby" d.ariaLabelledby
     ]
+        ++ Transition.attributes "modal" model.motion
+        ++ Transition.events MotionMsg
 
 
 dialogTitle : Ui.DialogSpec -> String -> Html Msg
@@ -1118,7 +1265,7 @@ viewTable model =
                                         [ div [ Attr.class "empty" ] [ text "mazzo\nvuoto" ] ]
 
                                      else
-                                        List.indexedMap (\i c -> viewCard c i) topCards
+                                        List.indexedMap (\i c -> viewCard model.slapId c i) topCards
                                     )
                                 , div [ Attr.id "cnt", Attr.class "cnt" ]
                                     [ text
@@ -1187,6 +1334,7 @@ viewTable model =
                             text ""
                         ]
                     ]
+                , fxOverlays model
                 , promptOverlay model m
                 , if model.menuOpen then
                     pauseOverlay model
@@ -1271,6 +1419,7 @@ seatChip model n me turn m i seat =
             , ( "out", not alive )
             , ( "mine", canTap )
             ]
+         , Attr.attribute "data-seat" (String.fromInt i)
          , Attr.style "left" (String.fromFloat x ++ "%")
          , Attr.style "top" (String.fromFloat y ++ "%")
          ]
@@ -1312,11 +1461,14 @@ seatChip model n me turn m i seat =
         ]
 
 
-viewCard : Match.Card -> Int -> Html Msg
-viewCard c i =
+viewCard : Maybe Int -> Match.Card -> Int -> Html Msg
+viewCard slapId c i =
     let
         red =
             c.suit == "♥" || c.suit == "♦"
+
+        slap =
+            slapId == Just c.id
 
         cls =
             String.join " "
@@ -1335,6 +1487,11 @@ viewCard c i =
                     ""
                 , if c.special then
                     "sp"
+
+                  else
+                    ""
+                , if slap then
+                    "in"
 
                   else
                     ""
@@ -1383,7 +1540,7 @@ promptOverlay model m =
                                 Ui.dialogSpec "prompt-rg-title"
                         in
                         div [ Attr.class "ov" ]
-                            [ div (dialogAttrs d)
+                            [ div (dialogAttrs model d)
                                 [ dialogTitle d "Carta Regolamento"
                                 , afkModalBar model.afkLeft
                                 , case r.stage of
@@ -1437,9 +1594,9 @@ promptOverlay model m =
                                                                 ("Gioca carta da " ++ Session.seatName m drawn.from)
                                                             , Events.onClick (PlayDrawnCard idx)
                                                             ]
-                                                            [ viewCard drawn.card 0
-                                                            , small [] [ text (Session.seatName m drawn.from) ]
-                                                            ]
+                                                             [ viewCard Nothing drawn.card 0
+                                                             , small [] [ text (Session.seatName m drawn.from) ]
+                                                             ]
                                                     )
                                                     r.drawn
                                                 )
@@ -1453,7 +1610,7 @@ promptOverlay model m =
                                 Ui.dialogSpec "prompt-swap-title"
                         in
                         div [ Attr.class "ov" ]
-                            [ div (dialogAttrs d)
+                            [ div (dialogAttrs model d)
                                 [ dialogTitle d "Jack Rosso"
                                 , afkModalBar model.afkLeft
                                 , p [] [ text "Tocca due mazzi per scambiarli, poi Fatto." ]
@@ -1505,7 +1662,7 @@ pauseOverlay model =
             Ui.dialogSpec "pause-title"
     in
     div [ Attr.class "ov" ]
-        [ div (dialogAttrs d)
+        [ div (dialogAttrs model d)
             [ dialogTitle d "Pausa"
             , afkModalBar model.afkLeft
             , p [] [ text "La pausa dura al massimo 10 secondi: poi si riparte." ]
@@ -1532,8 +1689,13 @@ viewOver model =
             Maybe.withDefault "Nessuno" model.winnerName
     in
     main_ [ Attr.class "shell" ]
-        [ div [ Attr.class "ov" ]
-            [ div [ Attr.class "modal" ]
+        [ fxOverlays model
+        , div [ Attr.class "ov" ]
+            [ div
+                (Attr.class "modal"
+                    :: Transition.attributes "modal" model.motion
+                    ++ Transition.events MotionMsg
+                )
                 [ h2 [] [ text "Partita finita" ]
                 , p [] [ text ("Vince " ++ w ++ ".") ]
                 , ol [ Attr.class "rank" ]
@@ -1557,3 +1719,134 @@ viewOver model =
                 ]
             ]
         ]
+
+
+fxOverlays : Model -> Html Msg
+fxOverlays model =
+    div []
+        [ case model.fxOverlay.toast of
+            Just t ->
+                div
+                    (Attr.classList [ ( "toast", True ), ( "on", True ) ]
+                        :: Attr.attribute "aria-live" "assertive"
+                        :: Transition.attributes "toast" model.motion
+                        ++ Transition.events MotionMsg
+                    )
+                    [ b [] (toastLetters t.big 35)
+                    , if String.isEmpty t.sub then
+                        text ""
+
+                      else
+                        Html.node "em" [] [ text t.sub ]
+                    ]
+
+            Nothing ->
+                text ""
+        , case model.fxOverlay.shout of
+            Just w ->
+                case shoutSpec w of
+                    Just ( label, cls ) ->
+                        div
+                            (Attr.class ("sh " ++ cls)
+                                :: Transition.attributes "shout" model.motion
+                                ++ Transition.events MotionMsg
+                            )
+                            [ div [ Attr.class "rays" ] []
+                            , div [ Attr.class "tx" ]
+                                (toastLetters label
+                                    (if cls == "c" then
+                                        24
+
+                                     else
+                                        60
+                                    )
+                                )
+                            ]
+
+                    Nothing ->
+                        text ""
+
+            Nothing ->
+                text ""
+        ]
+
+
+toastLetters : String -> Int -> List (Html Msg)
+toastLetters s step =
+    String.toList s
+        |> List.indexedMap
+            (\k ch ->
+                if ch == ' ' then
+                    span [ Attr.class "sp" ] [ text " " ]
+
+                else
+                    span
+                        [ Attr.style "--d" (String.fromInt (k * step) ++ "ms")
+                        , Attr.style "--k" (String.fromInt k)
+                        ]
+                        [ text (String.fromChar ch) ]
+            )
+
+
+shoutSpec : String -> Maybe ( String, String )
+shoutSpec w =
+    case w of
+        "culo" ->
+            Just ( "PIGLIATO 'NTO CULU", "c" )
+
+        "papi" ->
+            Just ( "PAPI", "p" )
+
+        "mama" ->
+            Just ( "MAMACITA", "m" )
+
+        "dead" ->
+            Just ( "DEATH PEOPLE", "d" )
+
+        _ ->
+            Nothing
+
+
+animateToast : Transition.AnimState -> Transition.AnimState
+animateToast st =
+    Transition.animate st <|
+        Transition.for "toast"
+            >> Transition.duration 320
+            >> Opacity.begin
+            >> Opacity.from 0
+            >> Opacity.to 1
+            >> Opacity.end
+            >> Scale.begin
+            >> Scale.from 0.6
+            >> Scale.to 1
+            >> Scale.end
+
+
+animateShout : Transition.AnimState -> Transition.AnimState
+animateShout st =
+    Transition.animate st <|
+        Transition.for "shout"
+            >> Transition.duration 420
+            >> Opacity.begin
+            >> Opacity.from 0
+            >> Opacity.to 1
+            >> Opacity.end
+            >> Scale.begin
+            >> Scale.from 0.3
+            >> Scale.to 1
+            >> Scale.end
+
+
+animateModal : Transition.AnimState -> Transition.AnimState
+animateModal st =
+    Transition.animate st <|
+        Transition.for "modal"
+            >> Transition.duration 280
+            >> Opacity.begin
+            >> Opacity.from 0
+            >> Opacity.to 1
+            >> Opacity.end
+            >> Scale.begin
+            >> Scale.from 0.92
+            >> Scale.to 1
+            >> Scale.end
