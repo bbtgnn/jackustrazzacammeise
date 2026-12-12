@@ -4,7 +4,8 @@ module Page.Table.Felt.FromMatch exposing (fromMatch)
 -}
 
 import Copy
-import Domain.Match as Match exposing (Match, Prompt(..), RegStage(..))
+import Domain.Match as Match exposing (Match)
+import Domain.Match.Types exposing (Mode(..), Prompt(..), RegStage(..))
 import Fx.Overlay exposing (Overlay)
 import Page.Table.Felt.Chrome as Chrome exposing (MatchChrome, PromptChrome(..), SeatChip, State, takeAt)
 
@@ -164,16 +165,16 @@ matchActTitle m waiting =
 
     else
         case Match.mode m of
-            Match.Timing ->
+            Timing ->
                 "Scarto del timer"
 
-            Match.Jacking ->
+            Jacking ->
                 "Scarti del Jack Rosso"
 
-            Match.Playing ->
+            Playing ->
                 "Turno di " ++ Copy.seatName m (Match.nextSeat m)
 
-            Match.Prompting _ ->
+            Prompting _ ->
                 "Turno di " ++ Copy.seatName m (Match.nextSeat m)
 
 
@@ -203,7 +204,7 @@ matchPrompt chrome =
             chrome.match
     in
     case Match.mode m of
-        Match.Prompting prompt ->
+        Prompting prompt ->
             let
                 seat =
                     Maybe.withDefault -1 (Match.promptSeat m)

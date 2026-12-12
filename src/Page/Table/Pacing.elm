@@ -22,7 +22,8 @@ Local and Host are thin adapters; Host maps Outcome → Broadcast / fxq / waitSe
 
 import Browser.Events
 import Copy
-import Domain.Match as Match exposing (Match, Mode(..), Phase(..), Prompt(..))
+import Domain.Match as Match exposing (Match)
+import Domain.Match.Types exposing (Action(..), Mode(..), Phase(..), Prompt(..))
 import Fx
 import Fx.Media as Media
 import Fx.Overlay as Overlay exposing (Overlay)
@@ -277,7 +278,7 @@ runSchedule cfg state =
         }
 
     else
-        afterMatch cfg state (Match.apply Match.Step m) True
+        afterMatch cfg state (Match.apply Step m) True
 
 
 resumePlay : Bool -> Config -> State -> Outcome
@@ -300,7 +301,7 @@ resumePlay auto cfg state =
             if Match.isWaiting m then
                 afterMatch cfg
                     { base | log = Copy.pushLog "Pausa finita: si riparte." state.log, scheduleId = sid }
-                    (Match.apply Match.Step { m | waiting = False })
+                    (Match.apply Step m)
                     True
 
             else if Match.isPrompting m then
@@ -389,7 +390,7 @@ tickClockBody dtMs cfg state =
                                     (Copy.afkWaitLog (Copy.seatName m (Match.nextSeat m)))
                                     state.log
                         }
-                        (Match.apply Match.ExpireAfk m)
+                        (Match.apply ExpireAfk m)
                         True
 
                 else if Match.isPrompting m then
@@ -401,7 +402,7 @@ tickClockBody dtMs cfg state =
                     in
                     afterMatch cfg
                         { state | log = Copy.pushLog (Copy.afkPromptLog nm) state.log }
-                        (Match.apply Match.ExpireAfk m)
+                        (Match.apply ExpireAfk m)
                         True
 
                 else
@@ -422,7 +423,7 @@ tickClockBody dtMs cfg state =
                 if t1 <= 0 then
                     afterMatch cfg
                         { state | tLeft = 0, log = Copy.pushLog "Tempo scaduto!" state.log }
-                        (Match.apply Match.ExpireTimer m)
+                        (Match.apply ExpireTimer m)
                         True
 
                 else

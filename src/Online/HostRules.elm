@@ -25,6 +25,7 @@ Match→Snapshot projection lives in Online.Snapshot.
 -}
 
 import Domain.Match as Match exposing (Match)
+import Domain.Match.Types as MatchTypes exposing (Answer)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Online.Connection as Conn
@@ -62,7 +63,7 @@ type alias LeaveOut =
 type HostIntent
     = Ignore
     | DoTap
-    | DoAnswer Match.Answer
+    | DoAnswer Answer
     | DoPause
     | DoResume
     | DoAuto Bool
@@ -262,16 +263,16 @@ interpretAct action ctx =
                 Ignore
 
         Pick p ->
-            answerIfPrompt ctx (Match.PickFromTarget p)
+            answerIfPrompt ctx (MatchTypes.PickFromTarget p)
 
         Reg x ->
-            answerIfPrompt ctx (Match.PlayDrawn x)
+            answerIfPrompt ctx (MatchTypes.PlayDrawn x)
 
         Swap a b ->
-            answerIfPrompt ctx (Match.SwapSeats a b)
+            answerIfPrompt ctx (MatchTypes.SwapSeats a b)
 
         Done ->
-            answerIfPrompt ctx Match.Done
+            answerIfPrompt ctx MatchTypes.Done
 
         Pause ->
             DoPause
@@ -289,7 +290,7 @@ interpretAct action ctx =
             Ignore
 
 
-answerIfPrompt : ActCtx -> Match.Answer -> HostIntent
+answerIfPrompt : ActCtx -> Answer -> HostIntent
 answerIfPrompt ctx ans =
     if ctx.promptSeat == Just ctx.seat then
         DoAnswer ans

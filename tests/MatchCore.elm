@@ -1,6 +1,7 @@
 module MatchCore exposing (tests)
 
-import Domain.Match as Match exposing (Action(..), Card)
+import Domain.Match as Match exposing (Card)
+import Domain.Match.Types exposing (Action(..), Phase(..))
 import Expect
 import Test exposing (Test, describe, test)
 
@@ -34,7 +35,7 @@ dealTests =
                 Expect.all
                     [ \_ -> Expect.equal [ 55, 55 ] (seatCounts m)
                     , \_ -> Expect.equal 0 (List.length (Match.center m))
-                    , \_ -> Expect.equal Match.Play (Match.phase m)
+                    , \_ -> Expect.equal Play (Match.phase m)
                     , \_ -> Expect.equal False (Match.isOver m)
                     , \_ -> Expect.equal 1 (Match.nextSeat m)
                     ]

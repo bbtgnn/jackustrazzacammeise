@@ -1,6 +1,7 @@
 module FxTest exposing (tests)
 
-import Domain.Match as Match exposing (Action(..))
+import Domain.Match as Match
+import Domain.Match.Types exposing (Action(..))
 import Expect
 import Fx
 import Fx.Media as Media

@@ -25,6 +25,7 @@ import Browser.Dom as Dom
 import Copy
 import Domain.Deal as Deal
 import Domain.Match as Match exposing (Match)
+import Domain.Match.Types as MatchTypes exposing (Answer(..))
 import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html)
 import Json.Encode as Encode
@@ -103,7 +104,7 @@ type Msg
     = Scheduled Int
     | Clock Float
     | HumanTap
-    | Answer Match.Answer
+    | Answer Answer
     | Resume Bool
     | ClearFx Int
     | AutoKick
@@ -318,13 +319,13 @@ step msg cfg model =
             swapToggle j cfg model
 
         SwapFinish ->
-            applyAnswer Match.Done cfg { model | swapSel = Nothing }
+            applyAnswer Done cfg { model | swapSel = Nothing }
 
         PickTarget idx ->
-            applyAnswer (Match.PickFromTarget idx) cfg model
+            applyAnswer (PickFromTarget idx) cfg model
 
         PlayDrawnCard idx ->
-            applyAnswer (Match.PlayDrawn idx) cfg model
+            applyAnswer (PlayDrawn idx) cfg model
 
         FocusNoOp ->
             ( model, [] )
@@ -450,7 +451,7 @@ swapToggle j cfg model =
                 ( { model | swapSel = Nothing }, [] )
 
             else
-                applyAnswer (Match.SwapSeats a j) cfg { model | swapSel = Nothing }
+                applyAnswer (SwapSeats a j) cfg { model | swapSel = Nothing }
 
 
 
@@ -470,7 +471,7 @@ autoKick cfg model =
         afterMatch cfg model (Match.autoResolve m) True
 
     else if Match.isWaiting m && cfg.autoForSeat (Match.nextSeat m) then
-        afterMatch cfg model (Match.apply Match.Step { m | waiting = False }) True
+        afterMatch cfg model (Match.apply MatchTypes.Step m) True
 
     else
         ( model, [] )
@@ -496,16 +497,16 @@ humanTap cfg model =
             m =
                 model.match
         in
-        afterMatch cfg model (Match.apply Match.Step { m | waiting = False }) True
+        afterMatch cfg model (Match.apply MatchTypes.Step m) True
 
 
-applyAnswer : Match.Answer -> Config -> Model -> ( Model, List Effect )
+applyAnswer : Answer -> Config -> Model -> ( Model, List Effect )
 applyAnswer ans cfg model =
     if model.paused || Match.isOver model.match then
         ( model, [] )
 
     else
-        afterMatch cfg model (Match.apply (Match.Answer ans) model.match) True
+        afterMatch cfg model (Match.apply (MatchTypes.Answer ans) model.match) True
 
 
 pauseNow : Int -> Model -> ( Model, List Effect )

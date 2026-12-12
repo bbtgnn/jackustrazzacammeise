@@ -1,7 +1,8 @@
 module PacingTest exposing (tests)
 
 import Domain.Deal as Deal
-import Domain.Match as Match exposing (Action(..), Phase(..))
+import Domain.Match as Match
+import Domain.Match.Types exposing (Action(..), Phase(..))
 import Expect
 import Page.Table.Pacing as Pacing
 import Settings exposing (Speed(..))

@@ -3,7 +3,8 @@ module MatchSpecials exposing (tests)
 {-| Golden sequences for Match specials (slice 2b) — quirks from oracle/index.html.
 -}
 
-import Domain.Match as Match exposing (Action(..), Answer(..), Card, Phase(..), RegStage(..))
+import Domain.Match as Match exposing (Card)
+import Domain.Match.Types exposing (Action(..), Answer(..), Phase(..), Prompt(..), RegStage(..))
 import Expect
 import Test exposing (Test, describe, test)
 
@@ -342,7 +343,7 @@ jackRossoTests =
                     , \_ -> Expect.equal Play (Match.phase afterDiscards)
                     , \_ ->
                         case Match.prompt afterDiscards of
-                            Just (Match.Swap sp) ->
+                            Just (Swap sp) ->
                                 Expect.all
                                     [ \_ -> Expect.equal 0 sp.seat
                                     , \_ -> Expect.equal [ 1, 2 ] sp.eligible
@@ -376,7 +377,7 @@ jackRossoTests =
                         Match.apply Step (Match.apply Step afterJackCard)
                 in
                 case Match.prompt afterDiscards of
-                    Just (Match.Swap sp) ->
+                    Just (Swap sp) ->
                         Expect.all
                             [ \_ -> Expect.equal [ 0, 2 ] sp.eligible
                             , \_ -> Expect.equal [ 1 ] sp.exempt
@@ -406,7 +407,7 @@ jackRossoTests =
                         Match.apply Step (Match.apply Step afterJackCard)
                 in
                 case Match.prompt afterDiscards of
-                    Just (Match.Swap sp) ->
+                    Just (Swap sp) ->
                         Expect.all
                             [ \_ -> Expect.equal True (List.member 0 sp.eligible)
                             , \_ -> Expect.equal True (List.member 1 sp.eligible)
@@ -490,7 +491,7 @@ rgPromptTests =
                 Expect.all
                     [ \_ ->
                         case Match.prompt afterRg of
-                            Just (Match.Regolamento r) ->
+                            Just (Regolamento r) ->
                                 Expect.all
                                     [ \_ -> Expect.equal Pick r.stage
                                     , \_ -> Expect.equal 0 r.seat
@@ -503,7 +504,7 @@ rgPromptTests =
                                 Expect.fail "expected Regolamento pick"
                     , \_ ->
                         case Match.prompt afterPick of
-                            Just (Match.Regolamento r) ->
+                            Just (Regolamento r) ->
                                 Expect.equal RegPlay r.stage
 
                             _ ->
@@ -543,7 +544,7 @@ rgPromptTests =
                 Expect.all
                     [ \_ ->
                         case Match.prompt afterPicks of
-                            Just (Match.Regolamento r) ->
+                            Just (Regolamento r) ->
                                 Expect.equal RegPlay r.stage
 
                             _ ->
@@ -574,7 +575,7 @@ rgPromptTests =
                         Match.apply Step m0
                 in
                 case Match.prompt afterRg2 of
-                    Just (Match.Regolamento r) ->
+                    Just (Regolamento r) ->
                         Expect.equal 2 r.kk
 
                     _ ->

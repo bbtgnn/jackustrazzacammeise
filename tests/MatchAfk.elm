@@ -3,7 +3,8 @@ module MatchAfk exposing (tests)
 {-| AFK / autoResolve / CPU helpers (slice 2c) — quirks from oracle/index.html.
 -}
 
-import Domain.Match as Match exposing (Action(..), Answer(..), Card)
+import Domain.Match as Match exposing (Card)
+import Domain.Match.Types exposing (Action(..), Answer(..), Prompt(..), RegStage(..))
 import Expect
 import Test exposing (Test, describe, test)
 
@@ -193,9 +194,9 @@ autoStepTests =
                         Match.autoStep afterRg
                 in
                 case Match.prompt afterAuto of
-                    Just (Match.Regolamento r) ->
+                    Just (Regolamento r) ->
                         Expect.all
-                            [ \_ -> Expect.equal Match.RegPlay r.stage
+                            [ \_ -> Expect.equal RegPlay r.stage
                             , \_ -> Expect.equal 1 (List.length r.drawn)
                             ]
                             ()

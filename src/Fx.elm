@@ -13,6 +13,7 @@ FX never calls Match.apply / autoStep.
 
 import Copy
 import Domain.Match as Match exposing (Match)
+import Domain.Match.Types exposing (Mode(..), Prompt(..))
 
 
 
@@ -359,7 +360,7 @@ phaseEvents prev next =
 promptEvents : Match -> Match -> List Fx
 promptEvents prev next =
     case ( Match.mode prev, Match.mode next ) of
-        ( _, Match.Prompting (Match.Regolamento r) ) ->
+        ( _, Prompting (Regolamento r) ) ->
             if Match.isPrompting prev then
                 []
 

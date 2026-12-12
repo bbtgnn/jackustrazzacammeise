@@ -12,6 +12,7 @@ module Copy exposing
 -}
 
 import Domain.Match as Match exposing (Match)
+import Domain.Match.Types exposing (Mode(..))
 
 
 formatTimer : Int -> String
@@ -73,7 +74,7 @@ afkFraction leftMs totalMs =
 claimBanner : Match -> String
 claimBanner m =
     case Match.mode m of
-        Match.Prompting _ ->
+        Prompting _ ->
             case Match.promptSeat m of
                 Just i ->
                     seatName m i ++ " sta scegliendo…"
@@ -81,13 +82,13 @@ claimBanner m =
                 Nothing ->
                     "Scelta in corso…"
 
-        Match.Timing ->
+        Timing ->
             "Scarto del timer: " ++ String.fromInt (Match.discardX m) ++ " carte a testa"
 
-        Match.Jacking ->
+        Jacking ->
             "Jack Rosso: tutti scartano una carta"
 
-        Match.Playing ->
+        Playing ->
             case Match.pendOwner m of
                 Just o ->
                     seatName m o ++ " prende!"

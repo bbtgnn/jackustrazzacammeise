@@ -1,6 +1,7 @@
 module OnlineHostTable exposing (tests)
 
-import Domain.Match as Match exposing (Answer(..), RegStage(..))
+import Domain.Match as Match
+import Domain.Match.Types exposing (Action(..), Answer(..), Phase(..), Prompt(..), RegStage(..))
 import Expect
 import Fx.Overlay as Overlay
 import Online.HostRules as Host
@@ -193,7 +194,7 @@ clockTests =
                         HostTable.step (HostTable.Clock 100) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Match.timerExpired model1.match || Match.phase model1.match /= Match.Play)
+                    [ \_ -> Expect.equal True (Match.timerExpired model1.match || Match.phase model1.match /= Play)
                     , \_ -> Expect.equal 0 model1.tLeft
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
                     , \_ ->
@@ -235,7 +236,7 @@ answerResumeTests =
                 Expect.all
                     [ \_ ->
                         case Match.prompt model1.match of
-                            Just (Match.Regolamento r) ->
+                            Just (Regolamento r) ->
                                 Expect.equal RegPlay r.stage
 
                             _ ->
@@ -402,4 +403,4 @@ humanRgPrompt =
                 , discardX = 2
                 }
     in
-    Match.apply Match.Step (Match.apply Match.Step (Match.apply Match.Step m0))
+    Match.apply Step (Match.apply Step (Match.apply Step m0))

@@ -9,6 +9,7 @@ Wire encode/decode/trim stay in Online.Protocol; emit wrappers stay in Online.Ho
 
 import Copy
 import Domain.Match as Match exposing (Match)
+import Domain.Match.Types exposing (Mode(..), Phase(..), Prompt(..), RegStage(..))
 import Online.Protocol as Protocol exposing (FxEvent, Snapshot)
 
 
@@ -129,7 +130,7 @@ makeSnapshot inp =
             , md = inp.modal
             , pr =
                 case Match.mode m of
-                    Match.Prompting p ->
+                    Prompting p ->
                         Just (promptView m p)
 
                     _ ->
@@ -151,16 +152,16 @@ cardArr c =
     { id = c.id, r = c.rank, suit = c.suit, sp = c.special }
 
 
-phaseStr : Match.Phase -> String
+phaseStr : Phase -> String
 phaseStr ph =
     case ph of
-        Match.Play ->
+        Play ->
             "play"
 
-        Match.Jack ->
+        Jack ->
             "jack"
 
-        Match.Timer ->
+        Timer ->
             "timer"
 
 
@@ -248,24 +249,24 @@ claimBadge k =
             k
 
 
-promptView : Match -> Match.Prompt -> Protocol.PromptView
+promptView : Match -> Prompt -> Protocol.PromptView
 promptView m pr =
     case pr of
-        Match.Swap sp ->
+        Swap sp ->
             Protocol.PromptSwap
                 { seat = sp.seat
                 , el = sp.eligible
                 , ex = List.map (Copy.seatName m) sp.exempt
                 }
 
-        Match.Regolamento r ->
+        Regolamento r ->
             let
                 stage =
                     case r.stage of
-                        Match.Pick ->
+                        Pick ->
                             "pick"
 
-                        Match.RegPlay ->
+                        RegPlay ->
                             "play"
 
                 base =
@@ -283,7 +284,7 @@ promptView m pr =
                     }
             in
             case r.stage of
-                Match.Pick ->
+                Pick ->
                     let
                         t =
                             List.drop r.ti r.targets |> List.head |> Maybe.withDefault -1
@@ -301,7 +302,7 @@ promptView m pr =
                             , nt = Just (List.length r.targets)
                         }
 
-                Match.RegPlay ->
+                RegPlay ->
                     Protocol.PromptReg
                         { base
                             | cards =

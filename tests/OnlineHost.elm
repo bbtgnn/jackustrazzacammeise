@@ -5,6 +5,7 @@ module OnlineHost exposing (tests)
 
 import Domain.Deal as Deal
 import Domain.Match as Match
+import Domain.Match.Types as MatchTypes
 import Expect
 import Json.Decode as Decode
 import Json.Encode as Encode
@@ -206,7 +207,7 @@ actMappingTests =
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Expect.equal (Host.DoAnswer (Match.PickFromTarget 2))
+                        Expect.equal (Host.DoAnswer (MatchTypes.PickFromTarget 2))
                             (Host.interpretAct (Pick 2)
                                 { seat = 1
                                 , waiting = False
@@ -216,7 +217,7 @@ actMappingTests =
                                 }
                             )
                     , \_ ->
-                        Expect.equal (Host.DoAnswer (Match.PlayDrawn 0))
+                        Expect.equal (Host.DoAnswer (MatchTypes.PlayDrawn 0))
                             (Host.interpretAct (Reg 0)
                                 { seat = 1
                                 , waiting = False
@@ -226,7 +227,7 @@ actMappingTests =
                                 }
                             )
                     , \_ ->
-                        Expect.equal (Host.DoAnswer (Match.SwapSeats 0 2))
+                        Expect.equal (Host.DoAnswer (MatchTypes.SwapSeats 0 2))
                             (Host.interpretAct (Swap 0 2)
                                 { seat = 1
                                 , waiting = False
@@ -236,7 +237,7 @@ actMappingTests =
                                 }
                             )
                     , \_ ->
-                        Expect.equal (Host.DoAnswer Match.Done)
+                        Expect.equal (Host.DoAnswer MatchTypes.Done)
                             (Host.interpretAct Done
                                 { seat = 1
                                 , waiting = False
