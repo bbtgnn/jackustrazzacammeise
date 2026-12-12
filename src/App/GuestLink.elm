@@ -1,17 +1,17 @@
 module App.GuestLink exposing
-    ( Out(..)
+    ( Outcome(..)
     , checkHostGone
     , handlePeer
     )
 
 {-| Guest online I/O: apply host `st`, peers/host-gone watch, lobby restore.
-Route crosses `Out` only for the guest role. Peer policy lives in `Online.Presence`.
+Route crosses `Outcome` only for the guest role. Peer policy lives in `Online.Presence`.
 -}
 
 import Json.Decode as Decode
 import Online.Connection as Conn exposing (Event(..))
-import Online.Guest as Guest
-import Online.Host as Host
+import Online.GuestMirror as Guest
+import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Page.Lobby as Lobby
 import Page.Table.Guest as GuestTable
@@ -21,15 +21,15 @@ import Time
 
 
 
--- OUT
+-- OUTCOME
 
 
-type Out msg
+type Outcome msg
     = Stay GuestTable.Model (Cmd GuestTable.Msg) (Cmd msg)
-    | ToLobby Lobby.Model
+    | BackToLobby Lobby.Model
 
 
-stay : GuestTable.Model -> Cmd GuestTable.Msg -> Out msg
+stay : GuestTable.Model -> Cmd GuestTable.Msg -> Outcome msg
 stay model cmd =
     Stay model cmd Cmd.none
 
@@ -38,7 +38,7 @@ stay model cmd =
 -- PEER
 
 
-handlePeer : GuestTable.Config -> Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> Out msg
+handlePeer : GuestTable.Config -> Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> Outcome msg
 handlePeer cfg settings seed hostGoneMsg value guest0 =
     case Decode.decodeValue (Decode.field "t" Decode.string) value of
         Ok "st" ->
@@ -66,7 +66,7 @@ handlePeer cfg settings seed hostGoneMsg value guest0 =
                         )
 
 
-handleSt : GuestTable.Config -> Settings -> Int -> Decode.Value -> GuestTable.Model -> Out msg
+handleSt : GuestTable.Config -> Settings -> Int -> Decode.Value -> GuestTable.Model -> Outcome msg
 handleSt cfg settings seed value guest0 =
     case Decode.decodeValue Guest.decodeStMsg value of
         Err _ ->
@@ -88,7 +88,7 @@ handleSt cfg settings seed value guest0 =
             else
                 case GuestTable.apply msg.snap cfg guest0 of
                     GuestTable.Closed ->
-                        ToLobby (closedLobby settings seed guest0 "Tavolo chiuso.")
+                        BackToLobby (closedLobby settings seed guest0 "Tavolo chiuso.")
 
                     GuestTable.Ignored ->
                         stay guest0 Cmd.none
@@ -112,7 +112,7 @@ handleSt cfg settings seed value guest0 =
                         stay guest2 (GuestTable.effectsToCmd effects)
 
 
-handlePeersWire : Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> Out msg
+handlePeersWire : Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> Outcome msg
 handlePeersWire settings seed hostGoneMsg value guest0 =
     case Decode.decodeValue Host.decodePeersDelta value of
         Err _ ->
@@ -149,7 +149,7 @@ peerCtx settings seed hostGoneMsg =
     }
 
 
-applyPeerOut : Settings -> Int -> GuestTable.Model -> OnlinePresence.PeerOut msg -> Out msg
+applyPeerOut : Settings -> Int -> GuestTable.Model -> OnlinePresence.PeerOut msg -> Outcome msg
 applyPeerOut settings seed guest0 out =
     let
         guest1 =
@@ -165,7 +165,7 @@ applyPeerOut settings seed guest0 out =
                 out.cmd
 
         OnlinePresence.ReturnToLobby status ->
-            ToLobby (closedLobby settings seed guest1 status)
+            BackToLobby (closedLobby settings seed guest1 status)
 
         OnlinePresence.ResetLobbySeats ->
             stay guest1 Cmd.none
@@ -180,7 +180,7 @@ applyPeerOut settings seed guest0 out =
             stay guest1 Cmd.none
 
 
-checkHostGone : Settings -> Int -> Int -> GuestTable.Model -> Out msg
+checkHostGone : Settings -> Int -> Int -> GuestTable.Model -> Outcome msg
 checkHostGone settings seed token guest0 =
     case OnlinePresence.checkGone token guest0.presence of
         OnlinePresence.Ignore ->
@@ -190,7 +190,7 @@ checkHostGone settings seed token guest0 =
             stay { guest0 | presence = presence1 } Cmd.none
 
         OnlinePresence.Confirmed presence1 ->
-            ToLobby
+            BackToLobby
                 (closedLobby settings
                     seed
                     { guest0 | presence = presence1 }

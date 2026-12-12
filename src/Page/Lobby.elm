@@ -16,8 +16,8 @@ import Html.Attributes as Attr
 import Html.Events as Events
 import Json.Decode as Decode
 import Online.Connection as Conn exposing (Event(..), Role(..))
-import Online.Guest as Guest
-import Online.Host as Host
+import Online.GuestMirror as Guest
+import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Ports
 import Task

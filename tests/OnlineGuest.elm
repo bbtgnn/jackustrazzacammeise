@@ -6,7 +6,7 @@ module OnlineGuest exposing (tests)
 import Expect
 import Json.Decode as Decode
 import Json.Encode as Encode
-import Online.Guest as Guest
+import Online.GuestMirror as Guest
 import Online.Protocol as Protocol exposing (Action(..), Snapshot)
 import Test exposing (Test, describe, test)
 
@@ -49,7 +49,7 @@ baseSnap =
 
 tests : Test
 tests =
-    describe "Online.Guest (apply st / act emit / display tl)"
+    describe "Online.GuestMirror (apply st / act emit / display tl)"
         [ applyStTests
         , mineTests
         , displayTlTests

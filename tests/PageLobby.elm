@@ -6,8 +6,8 @@ module PageLobby exposing (tests)
 import Expect
 import Json.Encode as Encode
 import Online.Connection as Conn exposing (Event(..), Role(..))
-import Online.Guest as Guest
-import Online.Host as Host
+import Online.GuestMirror as Guest
+import Online.HostRules as Host
 import Page.Lobby as Lobby exposing (Intent(..), Msg(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query

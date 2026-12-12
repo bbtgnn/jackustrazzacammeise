@@ -4,7 +4,7 @@ module Online.Snapshot exposing
     )
 
 {-| Match→Snapshot projection: Host-authored `st` view from Match + table chrome.
-Wire encode/decode/trim stay in Online.Protocol; emit wrappers stay in Online.Host.
+Wire encode/decode/trim stay in Online.Protocol; emit wrappers stay in Online.HostRules.
 -}
 
 import Copy

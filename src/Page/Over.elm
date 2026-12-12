@@ -29,7 +29,7 @@ import Fx.Overlay exposing (Overlay)
 import Html exposing (Html, button, div, h2, li, main_, ol, p, text)
 import Html.Attributes as Attr
 import Html.Events as Events
-import Online.Host as Host
+import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Online.Protocol exposing (Snapshot)
 import Page.Setup as Setup

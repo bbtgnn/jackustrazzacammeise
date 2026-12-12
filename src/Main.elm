@@ -13,7 +13,7 @@ import App.TableDriver as TableDriver
 import Browser
 import Html exposing (Html, text)
 import Json.Decode as Decode
-import Online.Guest as OnlineGuest
+import Online.GuestMirror as OnlineGuest
 import Online.Protocol as Protocol
 import Page.Lobby as Lobby
 import Page.Over as Over
@@ -227,7 +227,7 @@ update msg model =
                             in
                             ( m2, Cmd.batch [ cmd, extra ] )
 
-                        GuestLink.ToLobby lobby ->
+                        GuestLink.BackToLobby lobby ->
                             ( { model
                                 | screen =
                                     Screen.enterLobby lobby model.screen

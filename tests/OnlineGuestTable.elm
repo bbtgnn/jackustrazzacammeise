@@ -1,7 +1,7 @@
 module OnlineGuestTable exposing (tests)
 
 import Expect
-import Online.Guest as Guest
+import Online.GuestMirror as Guest
 import Online.Protocol as Protocol exposing (Snapshot)
 import Page.Table.Guest as GuestTable
 import Settings

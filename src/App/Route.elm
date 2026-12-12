@@ -287,9 +287,11 @@ handlePeer msgs value model =
     else if Screen.isHostPlay model.screen then
         case Screen.host model.screen of
             Just host0 ->
-                case HostLink.handlePeer (TableDriver.hostConfig model) model.env.settings value host0 of
-                    HostLink.Stay host1 cmd ->
-                        TableDriver.applyHost model (Just host0) host1 cmd msgs.host
+                let
+                    ( host1, cmd ) =
+                        HostLink.handlePeer (TableDriver.hostConfig model) model.env.settings value host0
+                in
+                TableDriver.applyHost model (Just host0) host1 cmd msgs.host
 
             Nothing ->
                 ( model, Cmd.none )
@@ -369,7 +371,7 @@ leaveOnline model msgs =
     ( { model | screen = nextScreen }, leaveCmd )
 
 
-applyGuestLink : Msgs msg -> Root -> GuestLink.Out msg -> ( Root, Cmd msg )
+applyGuestLink : Msgs msg -> Root -> GuestLink.Outcome msg -> ( Root, Cmd msg )
 applyGuestLink msgs model out =
     case out of
         GuestLink.Stay guest1 gcmd extra ->
@@ -379,7 +381,7 @@ applyGuestLink msgs model out =
             in
             ( m2, Cmd.batch [ cmd, extra ] )
 
-        GuestLink.ToLobby lobby ->
+        GuestLink.BackToLobby lobby ->
             case Screen.enterLobby lobby model.screen of
                 Just screen ->
                     ( { model | screen = screen }, Cmd.none )

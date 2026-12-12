@@ -1,6 +1,5 @@
 module App.HostLink exposing
-    ( Out(..)
-    , beginFromLobby
+    ( beginFromLobby
     , handlePeer
     , heartbeat
     , leaveCmds
@@ -8,14 +7,14 @@ module App.HostLink exposing
     )
 
 {-| Host-authoritative online I/O: begin/rematch/leave, peer acts, presence, heartbeat.
-Route crosses `Out` only for the host role. Peer/leave policy lives in `Online.Presence`.
+Peer/leave policy lives in `Online.Presence`.
 -}
 
 import Copy
 import Domain.Match as Match
 import Json.Decode as Decode
 import Online.Connection as Conn exposing (Event(..), Role(..))
-import Online.Host as Host
+import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Online.Protocol as Protocol
 import Page.Lobby as Lobby
@@ -24,14 +23,6 @@ import Ports
 import Settings exposing (Settings)
 import Task
 import Time
-
-
-
--- OUT
-
-
-type Out
-    = Stay HostTable.Model (Cmd HostTable.Msg)
 
 
 
@@ -153,31 +144,27 @@ heartbeat cfg nowMs host0 =
 -- PEER
 
 
-handlePeer : HostTable.Config -> Settings -> Decode.Value -> HostTable.Model -> Out
+handlePeer : HostTable.Config -> Settings -> Decode.Value -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
 handlePeer cfg settings value host0 =
     case Decode.decodeValue (Decode.field "t" Decode.string) value of
         Ok "act" ->
             case Decode.decodeValue Host.decodeActMsg value of
                 Ok msg ->
-                    let
-                        ( h1, cmd ) =
-                            handleAct cfg msg.peer msg.action host0
-                    in
-                    Stay h1 cmd
+                    handleAct cfg msg.peer msg.action host0
 
                 Err _ ->
-                    Stay host0 Cmd.none
+                    ( host0, Cmd.none )
 
         Ok "peers" ->
             handlePeersWire cfg settings value host0
 
         Ok "st" ->
-            Stay host0 Cmd.none
+            ( host0, Cmd.none )
 
         _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Err _ ->
-                    Stay host0 Cmd.none
+                    ( host0, Cmd.none )
 
                 Ok event ->
                     applyPeerOut cfg
@@ -190,7 +177,7 @@ handlePeer cfg settings value host0 =
                         )
 
 
-handlePeersWire : HostTable.Config -> Settings -> Decode.Value -> HostTable.Model -> Out
+handlePeersWire : HostTable.Config -> Settings -> Decode.Value -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
 handlePeersWire cfg settings value host0 =
     case Decode.decodeValue Host.decodePeersDelta value of
         Err _ ->
@@ -206,7 +193,7 @@ handlePeersWire cfg settings value host0 =
                         )
 
                 _ ->
-                    Stay host0 Cmd.none
+                    ( host0, Cmd.none )
 
         Ok delta ->
             applyPeerOut cfg
@@ -238,7 +225,7 @@ applyPeerOut :
     -> Maybe PresenceDelta
     -> HostTable.Model
     -> OnlinePresence.PeerOut HostTable.Msg
-    -> Out
+    -> ( HostTable.Model, Cmd HostTable.Msg )
 applyPeerOut cfg maybeDelta host0 out =
     let
         host1 =
@@ -246,18 +233,18 @@ applyPeerOut cfg maybeDelta host0 out =
     in
     case out.intent of
         OnlinePresence.Continue ->
-            Stay host1 out.cmd
+            ( host1, out.cmd )
 
         OnlinePresence.RequestPublishPresence ->
-            Stay host1
-                (Cmd.batch
-                    [ out.cmd
-                    , Task.perform (\p -> HostTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now
-                    ]
-                )
+            ( host1
+            , Cmd.batch
+                [ out.cmd
+                , Task.perform (\p -> HostTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now
+                ]
+            )
 
         OnlinePresence.RetryJoin { code, name } ->
-            Stay host1 (Ports.peerCmd (Conn.encodeJoin Host code name))
+            ( host1, Ports.peerCmd (Conn.encodeJoin Host code name) )
 
         OnlinePresence.ApplyMatchPresence ->
             case maybeDelta of
@@ -266,19 +253,19 @@ applyPeerOut cfg maybeDelta host0 out =
                         ( h2, cmd ) =
                             applyPresence cfg delta.left delta.rejoining host1
                     in
-                    Stay h2 (Cmd.batch [ out.cmd, cmd ])
+                    ( h2, Cmd.batch [ out.cmd, cmd ] )
 
                 Nothing ->
-                    Stay host1 out.cmd
+                    ( host1, out.cmd )
 
         OnlinePresence.ResetLobbySeats ->
-            Stay host1 out.cmd
+            ( host1, out.cmd )
 
         OnlinePresence.LobbyClosed ->
-            Stay host1 out.cmd
+            ( host1, out.cmd )
 
         OnlinePresence.ReturnToLobby _ ->
-            Stay host1 out.cmd
+            ( host1, out.cmd )
 
 
 handleAct : HostTable.Config -> String -> Protocol.Action -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )

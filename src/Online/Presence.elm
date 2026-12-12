@@ -29,7 +29,7 @@ are thin adapters. Distinct from `Domain.Deal` / `Copy` and `Online.Connection`.
 
 import Json.Encode as Encode
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
-import Online.Host as Host
+import Online.HostRules as Host
 import Ports
 import Process
 import Task

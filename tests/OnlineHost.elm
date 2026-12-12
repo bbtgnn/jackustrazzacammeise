@@ -8,7 +8,7 @@ import Domain.Match as Match
 import Expect
 import Json.Decode as Decode
 import Json.Encode as Encode
-import Online.Host as Host
+import Online.HostRules as Host
 import Online.Protocol as Protocol exposing (Action(..))
 import Online.Snapshot as Snapshot
 import Test exposing (Test, describe, test)
@@ -34,7 +34,7 @@ bindingsTwo =
 
 tests : Test
 tests =
-    describe "Online.Host (seam 3 + act / lobby)"
+    describe "Online.HostRules (seam 3 + act / lobby)"
         [ leaveRejoinTests
         , actMappingTests
         , lobbyRematchTests

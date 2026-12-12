@@ -29,7 +29,8 @@ import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html)
 import Json.Encode as Encode
 import Online.Connection as Conn
-import Online.Host as Host
+import Online.FxWire as FxWire
+import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Online.Protocol as Protocol
 import Online.Snapshot as Snapshot
@@ -635,7 +636,7 @@ applyOutcome model outcome =
                 model1
 
             else
-                { model1 | fxq = model1.fxq ++ Host.fxFromLocal outcome.gated }
+                { model1 | fxq = model1.fxq ++ FxWire.fromLocal outcome.gated }
 
         model3 =
             if outcome.beganWait then

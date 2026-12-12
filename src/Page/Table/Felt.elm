@@ -20,7 +20,7 @@ import Fx.Timing as Timing
 import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
 import Html.Attributes as Attr
 import Html.Events as Events
-import Online.Guest as Guest
+import Online.GuestMirror as Guest
 import Online.Protocol as Protocol
 import Settings exposing (Settings, Speed)
 import Ui.Countdown as Countdown

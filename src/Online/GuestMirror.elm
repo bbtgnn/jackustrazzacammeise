@@ -1,4 +1,4 @@
-module Online.Guest exposing
+module Online.GuestMirror exposing
     ( ApplyResult(..)
     , GuestState
     , StMsg

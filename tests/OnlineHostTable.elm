@@ -3,7 +3,7 @@ module OnlineHostTable exposing (tests)
 import Domain.Match as Match exposing (Answer(..), RegStage(..))
 import Expect
 import Fx.Overlay as Overlay
-import Online.Host as Host
+import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Page.Table.Host as HostTable
 import Settings

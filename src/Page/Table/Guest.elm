@@ -22,13 +22,13 @@ Pure loop is `apply`/`step` + Effect; `update` maps EmitAct/Media → Cmd.
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
 import Browser.Events
-import Fx
 import Fx.Media as Media
 import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html, text)
 import Json.Encode as Encode
 import Online.Connection as Conn
-import Online.Guest as Guest
+import Online.FxWire as FxWire
+import Online.GuestMirror as Guest
 import Online.Presence as OnlinePresence
 import Online.Protocol as Protocol
 import Page.Table.Felt as Felt
@@ -301,7 +301,7 @@ foldAccepted : Protocol.Snapshot -> Config -> Model -> ( Model, List Effect )
 foldAccepted snap cfg model =
     let
         localFx =
-            fxFromProtocol snap.fx
+            FxWire.fromProtocol snap.fx
 
         gated =
             Media.gateSound cfg.settings.sound localFx
@@ -381,34 +381,6 @@ foldAccepted snap cfg model =
 
 
 -- HELPERS
-
-
-fxFromProtocol : List Protocol.FxEvent -> List Fx.Fx
-fxFromProtocol =
-    List.filterMap
-        (\fx ->
-            case fx of
-                Protocol.Sfx k ->
-                    Just (Fx.Sfx k)
-
-                Protocol.Buzz ms ->
-                    Just (Fx.Buzz (Fx.BuzzMs ms))
-
-                Protocol.Toast b s ->
-                    Just (Fx.Toast { big = b, sub = s })
-
-                Protocol.Shout w ->
-                    Just (Fx.Shout w)
-
-                Protocol.Take o n big ->
-                    Just (Fx.Take { owner = o, n = n, big = big })
-
-                Protocol.UnknownFx _ ->
-                    Nothing
-        )
-
-
-
 -- VIEW
 
 

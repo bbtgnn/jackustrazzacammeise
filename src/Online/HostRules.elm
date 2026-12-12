@@ -1,4 +1,4 @@
-module Online.Host exposing
+module Online.HostRules exposing
     ( Binding
     , HostIntent(..)
     , HostState
@@ -9,7 +9,6 @@ module Online.Host exposing
     , decodePeersDelta
     , encodeClosedSt
     , encodeEmitSt
-    , fxFromLocal
     , init
     , interpretAct
     , lobbySeatPlans
@@ -26,11 +25,10 @@ Match→Snapshot projection lives in Online.Snapshot.
 -}
 
 import Domain.Match as Match exposing (Match)
-import Fx
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Online.Connection as Conn
-import Online.Protocol as Protocol exposing (Action(..), FxEvent(..), Snapshot)
+import Online.Protocol as Protocol exposing (Action(..), FxEvent, Snapshot)
 
 
 
@@ -525,28 +523,3 @@ encodeClosedSt =
         , ( "topic", Encode.string "st" )
         , ( "data", Encode.object [ ( "closed", Encode.int 1 ) ] )
         ]
-
-
-fxFromLocal : List Fx.Fx -> List FxEvent
-fxFromLocal =
-    List.filterMap
-        (\fx ->
-            case fx of
-                Fx.Sfx k ->
-                    Just (Sfx k)
-
-                Fx.Buzz (Fx.BuzzMs ms) ->
-                    Just (Buzz ms)
-
-                Fx.Buzz (Fx.BuzzPattern _) ->
-                    Just (Buzz 40)
-
-                Fx.Toast t ->
-                    Just (Toast t.big t.sub)
-
-                Fx.Shout w ->
-                    Just (Shout w)
-
-                Fx.Take t ->
-                    Just (Take t.owner t.n t.big)
-        )

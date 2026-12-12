@@ -28,7 +28,7 @@ import Domain.Match as Match
 import Fx.Overlay as Overlay exposing (Overlay)
 import Html exposing (Html)
 import Online.Connection as Conn
-import Online.Guest as OnlineGuest
+import Online.GuestMirror as OnlineGuest
 import Online.Protocol as Protocol
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
