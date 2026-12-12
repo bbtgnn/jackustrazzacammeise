@@ -17,7 +17,7 @@ Local and Host are thin adapters; Host maps Outcome → Broadcast / fxq / waitSe
 -}
 
 import Browser.Events
-import Domain.Match as Match exposing (Match, Prompt(..))
+import Domain.Match as Match exposing (Match, Mode(..), Prompt(..))
 import Json.Encode as Encode
 import Local.Fx as Fx
 import Local.Session as Session
@@ -171,10 +171,10 @@ afterMatch cfg prevState m reschedule =
             overlayClearMs cfg.settings.tk overlay
 
         hadPrompt =
-            Match.prompt prev /= Nothing
+            Match.isPrompting prev
 
         promptGone =
-            hadPrompt && Match.prompt m == Nothing
+            hadPrompt && not (Match.isPrompting m)
 
         schedEffects =
             if over || not reschedule || prevState.paused then
@@ -223,7 +223,7 @@ afterMatch cfg prevState m reschedule =
                         prevState.scheduleLeft
                 , afkLeft = Nothing
                 , swapSel =
-                    if Match.prompt m == Nothing then
+                    if not (Match.isPrompting m) then
                         Nothing
 
                     else
@@ -250,7 +250,7 @@ runSchedule cfg state =
     if not (Session.canSchedule state.paused (Match.isOver m)) || state.menuOpen then
         idle state
 
-    else if Match.prompt m /= Nothing then
+    else if Match.isPrompting m then
         let
             seat =
                 Maybe.withDefault -1 (Session.promptSeat m)
@@ -260,7 +260,7 @@ runSchedule cfg state =
 
         else
             { state = { state | afkLeft = Just (toFloat Match.afkMs) }
-            , effects = [ Focus (promptFocusId (Match.prompt m)) ]
+            , effects = [ Focus (promptFocusId (Match.mode m)) ]
             , gated = []
             , beganWait = False
             , hostSync = False
@@ -305,7 +305,7 @@ resumePlay auto cfg state =
                     (Match.apply Match.Step { m | waiting = False })
                     True
 
-            else if Match.prompt m /= Nothing then
+            else if Match.isPrompting m then
                 afterMatch cfg
                     { base | log = pushLog "Pausa finita: si riparte." state.log, scheduleId = sid }
                     (Match.autoStep m)
@@ -394,7 +394,7 @@ tickClockBody dtMs cfg state =
                         (Match.apply Match.ExpireAfk m)
                         True
 
-                else if Match.prompt m /= Nothing then
+                else if Match.isPrompting m then
                     let
                         nm =
                             Session.promptSeat m
@@ -413,7 +413,7 @@ tickClockBody dtMs cfg state =
                 idle { state | afkLeft = Just left1 }
 
         Nothing ->
-            if Match.timerExpired m || Match.phase m /= Match.Play || state.menuOpen then
+            if Match.timerExpired m || not (Match.isPlaying m || Match.isPrompting m) || state.menuOpen then
                 idle state
 
             else
@@ -449,10 +449,10 @@ pushLog line log =
     List.take 30 (line :: log)
 
 
-promptFocusId : Maybe Prompt -> String
-promptFocusId prompt =
-    case prompt of
-        Just (Swap _) ->
+promptFocusId : Mode -> String
+promptFocusId mode =
+    case mode of
+        Prompting (Swap _) ->
             (Ui.dialogSpec "prompt-swap-title").focusId
 
         _ ->

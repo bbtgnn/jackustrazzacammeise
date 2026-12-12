@@ -640,7 +640,7 @@ blockEvents : Match -> Match -> List Fx
 blockEvents prev next =
     case ( Match.claim prev, Match.claim next, Match.pendOwner next ) of
         ( Just cl, Nothing, Nothing ) ->
-            if Match.phase next == Match.Jack || Match.prompt next /= Nothing then
+            if Match.isJacking next || Match.isPrompting next then
                 []
 
             else
@@ -679,59 +679,66 @@ blockEvents prev next =
 
 phaseEvents : Match -> Match -> List Fx
 phaseEvents prev next =
-    case ( Match.phase prev, Match.phase next ) of
-        ( Match.Play, Match.Jack ) ->
-            [ Sfx "power"
-            , Buzz (BuzzMs 50)
-            , Toast
-                { big = "Jack Rosso!"
-                , sub = "Tutti scartano una carta: chi cala una Q si salva"
-                }
-            ]
+    let
+        fromPlayish =
+            Match.isPlaying prev || Match.isPrompting prev
+    in
+    if fromPlayish && Match.isJacking next then
+        [ Sfx "power"
+        , Buzz (BuzzMs 50)
+        , Toast
+            { big = "Jack Rosso!"
+            , sub = "Tutti scartano una carta: chi cala una Q si salva"
+            }
+        ]
 
-        ( Match.Play, Match.Timer ) ->
-            let
-                x =
-                    Match.discardX next
-            in
-            [ Toast
-                { big = "Tempo!"
-                , sub =
-                    "Tutti scartano "
-                        ++ String.fromInt x
-                        ++ (if x == 1 then
-                                " carta"
+    else if fromPlayish && Match.isTiming next then
+        let
+            x =
+                Match.discardX next
+        in
+        [ Toast
+            { big = "Tempo!"
+            , sub =
+                "Tutti scartano "
+                    ++ String.fromInt x
+                    ++ (if x == 1 then
+                            " carta"
 
-                            else
-                                " carte"
-                           )
-                }
-            ]
+                        else
+                            " carte"
+                       )
+            }
+        ]
 
-        _ ->
-            []
+    else
+        []
 
 
 promptEvents : Match -> Match -> List Fx
 promptEvents prev next =
-    case ( Match.prompt prev, Match.prompt next ) of
-        ( Nothing, Just (Match.Regolamento r) ) ->
-            [ Sfx "power"
-            , Buzz (BuzzMs 50)
-            , Toast
-                { big = "Carta Regolamento!"
-                , sub =
-                    seatName next r.seat
-                        ++ " pesca "
-                        ++ (if r.kk == 2 then
-                                "due carte"
+    case ( Match.mode prev, Match.mode next ) of
+        ( _, Match.Prompting (Match.Regolamento r) ) ->
+            if Match.isPrompting prev then
+                []
 
-                            else
-                                "una carta"
-                           )
-                        ++ " da ogni mazzo"
-                }
-            ]
+            else
+                [ Sfx "power"
+                , Buzz (BuzzMs 50)
+                , Toast
+                    { big = "Carta Regolamento!"
+                    , sub =
+                        seatName next r.seat
+                            ++ " pesca "
+                            ++ (if r.kk == 2 then
+                                    "due carte"
+
+                                else
+                                    "una carta"
+                               )
+                            ++ " da ogni mazzo"
+                    }
+                ]
 
         _ ->
             -- swap toast when decks exchanged is presentation-best-effort via Main log paths

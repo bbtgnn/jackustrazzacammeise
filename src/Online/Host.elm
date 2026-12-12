@@ -545,9 +545,6 @@ makeSnapshot inp =
         waiting =
             Match.isWaiting m
 
-        pr =
-            Match.prompt m
-
         snap : Snapshot
         snap =
             { closed = False
@@ -585,10 +582,7 @@ makeSnapshot inp =
                     /= Nothing
                     || Match.pendOwner m
                     /= Nothing
-                    || pr
-                    /= Nothing
-                    || Match.phase m
-                    /= Match.Play
+                    || not (Match.isPlaying m)
                     || Match.timerExpired m
             , bd = seatBadges m seats
             , lg = List.take 3 inp.log
@@ -619,7 +613,13 @@ makeSnapshot inp =
                 else
                     -1
             , md = inp.modal
-            , pr = Maybe.map (promptView m) pr
+            , pr =
+                case Match.mode m of
+                    Match.Prompting p ->
+                        Just (promptView m p)
+
+                    _ ->
+                        Nothing
             , cd = countdownView inp
             , go = inp.go
             , fx = inp.fx
@@ -693,16 +693,8 @@ phaseStr ph =
 
 turnOf : Match -> Int
 turnOf m =
-    case Match.phase m of
-        Match.Play ->
-            Match.nextSeat m
-
-        Match.Jack ->
-            -- jack queue head not exposed; fall back to next
-            Match.nextSeat m
-
-        Match.Timer ->
-            Match.nextSeat m
+    -- Jack/Timer queue heads stay internal; Snapshot turn falls back to next
+    Match.nextSeat m
 
 
 waitSub : Match -> String

@@ -7,6 +7,7 @@ module Domain.Match exposing
     , LayoutConfig
     , LayoutSeat
     , Match
+    , Mode(..)
     , Phase(..)
     , Prompt(..)
     , RegStage(..)
@@ -27,8 +28,13 @@ module Domain.Match exposing
     , deal
     , discardX
     , fromLayout
+    , isJacking
     , isOver
+    , isPlaying
+    , isPrompting
+    , isTiming
     , isWaiting
+    , mode
     , nextSeat
     , pendOwner
     , pendSpecial
@@ -144,13 +150,22 @@ type alias TimerState =
     }
 
 
-{-| Internal match surface: Play free / Prompt / Jack / Timer are mutually exclusive.
+{-| Caller-facing Match Mode: free play / Prompt / Jack / Timer are mutually exclusive.
 -}
 type Mode
-    = Playing (State { jacking : Allowed, timing : Allowed, prompting : Allowed } {})
-    | Prompting (State { playing : Allowed } Prompt)
-    | Jacking (State { playing : Allowed, prompting : Allowed } JackState)
-    | Timing (State { playing : Allowed } TimerState)
+    = Playing
+    | Prompting Prompt
+    | Jacking
+    | Timing
+
+
+{-| Internal phantom Mode; payloads stay behind the `mode` / `prompt` seam.
+-}
+type EngineMode
+    = Free (State { jacking : Allowed, timing : Allowed, prompting : Allowed } {})
+    | AtPrompt (State { playing : Allowed } Prompt)
+    | AtJack (State { playing : Allowed, prompting : Allowed } JackState)
+    | AtTimer (State { playing : Allowed } TimerState)
 
 
 type alias Match =
@@ -158,7 +173,7 @@ type alias Match =
     , center : List Card
     , claim : Maybe Claim
     , pend : Maybe Pend
-    , mode : Mode
+    , mode : EngineMode
     , next : Int
     , timerSet : Int
     , discardX : Int
@@ -447,9 +462,9 @@ blankMatch seats_ center_ next_ tSet x =
     }
 
 
-playingMode : Mode
+playingMode : EngineMode
 playingMode =
-    Playing (State {})
+    Free (State {})
 
 
 pushCard : Int -> Card -> List Seat -> List Seat
@@ -483,11 +498,27 @@ claim m =
     m.claim
 
 
+mode : Match -> Mode
+mode m =
+    case m.mode of
+        Free _ ->
+            Playing
+
+        AtPrompt s ->
+            Prompting (untag s)
+
+        AtJack _ ->
+            Jacking
+
+        AtTimer _ ->
+            Timing
+
+
 prompt : Match -> Maybe Prompt
 prompt m =
-    case m.mode of
-        Prompting s ->
-            Just (untag s)
+    case mode m of
+        Prompting p ->
+            Just p
 
         _ ->
             Nothing
@@ -495,18 +526,43 @@ prompt m =
 
 phase : Match -> Phase
 phase m =
-    case m.mode of
-        Playing _ ->
+    case mode m of
+        Playing ->
             Play
 
         Prompting _ ->
             Play
 
-        Jacking _ ->
+        Jacking ->
             Jack
 
-        Timing _ ->
+        Timing ->
             Timer
+
+
+isPlaying : Match -> Bool
+isPlaying m =
+    mode m == Playing
+
+
+isPrompting : Match -> Bool
+isPrompting m =
+    case mode m of
+        Prompting _ ->
+            True
+
+        _ ->
+            False
+
+
+isJacking : Match -> Bool
+isJacking m =
+    mode m == Jacking
+
+
+isTiming : Match -> Bool
+isTiming m =
+    mode m == Timing
 
 
 isOver : Match -> Bool
@@ -817,17 +873,17 @@ randIndex len seed =
 step : Match -> Match
 step m =
     case m.mode of
-        Playing _ ->
+        Free _ ->
             stepPlay m
 
-        Prompting _ ->
-            -- Prompting derives phase=Play; same Step path as free Play (quirks-as-contract).
+        AtPrompt _ ->
+            -- AtPrompt derives phase=Play; same Step path as free Play (quirks-as-contract).
             stepPlay m
 
-        Jacking s ->
+        AtJack s ->
             jackStep (untag s) m
 
-        Timing s ->
+        AtTimer s ->
             timerStep (untag s) m
 
 
@@ -1159,10 +1215,10 @@ regolamentoWithAuto i m =
                     { m1 | mode = playingMode, next = nextAlive i m1 }
 
                 else
-                    { m1 | mode = Prompting (State (Regolamento r1)) }
+                    { m1 | mode = AtPrompt (State (Regolamento r1)) }
 
             Pick ->
-                { m1 | mode = Prompting (State (Regolamento r1)) }
+                { m1 | mode = AtPrompt (State (Regolamento r1)) }
 
 
 {-| Oracle CPU RG path: rand-pick kk (or fewer) from each target, then cpuRegPick + regFinish.
@@ -1267,7 +1323,7 @@ regAdvanceMut r m =
 answer : Answer -> Match -> Match
 answer ans m =
     case m.mode of
-        Prompting s ->
+        AtPrompt s ->
             case untag s of
                 Regolamento r ->
                     answerReg ans r m
@@ -1316,7 +1372,7 @@ answerReg ans r m =
                             { m2 | mode = playingMode, next = nextAlive r.seat m2 }
 
                         else
-                            { m2 | mode = Prompting (State (Regolamento r2)) }
+                            { m2 | mode = AtPrompt (State (Regolamento r2)) }
 
         ( RegPlay, PlayDrawn x ) ->
             if x < 0 || x >= List.length r.drawn then
@@ -1433,7 +1489,7 @@ startJack i c m =
         in
         { m
             | mode =
-                Jacking
+                AtJack
                     (State
                         { owner = i
                         , own = c.special
@@ -1456,7 +1512,7 @@ jackStep j m =
                     { j | queue = rest }
 
                 setJack jState =
-                    { m | mode = Jacking (State jState) }
+                    { m | mode = AtJack (State jState) }
             in
             case seatAt seat m.seats of
                 Just p ->
@@ -1477,7 +1533,7 @@ jackStep j m =
                                     m2 =
                                         { m1
                                             | center = m1.center ++ [ c ]
-                                            , mode = Jacking (State j2)
+                                            , mode = AtJack (State j2)
                                         }
 
                                     m3 =
@@ -1489,7 +1545,7 @@ jackStep j m =
 
                                     jDone =
                                         case m3.mode of
-                                            Jacking s ->
+                                            AtJack s ->
                                                 untag s
 
                                             _ ->
@@ -1556,7 +1612,7 @@ finishJack m j =
         else
             { m1
                 | mode =
-                    Prompting
+                    AtPrompt
                         (State
                             (Swap
                                 { seat = j.owner
@@ -1590,7 +1646,7 @@ startTimer m =
             buildTimerQueue s m.discardX m
     in
     { m
-        | mode = Timing (State { queue = q, first = s })
+        | mode = AtTimer (State { queue = q, first = s })
     }
 
 
@@ -1623,7 +1679,7 @@ timerStep t m =
         h :: rest ->
             let
                 setTimer tState =
-                    { m | mode = Timing (State tState) }
+                    { m | mode = AtTimer (State tState) }
             in
             case seatAt h.seat m.seats of
                 Just p ->
@@ -1667,7 +1723,7 @@ timerStep t m =
                                         { t | queue = qFinal }
 
                                     m4 =
-                                        { m3 | mode = Timing (State tFinal) }
+                                        { m3 | mode = AtTimer (State tFinal) }
                                 in
                                 if List.isEmpty qFinal then
                                     finishTimer m4 { t | queue = [] }
@@ -1911,7 +1967,7 @@ gameOver w m =
     let
         mode1 =
             case m.mode of
-                Prompting _ ->
+                AtPrompt _ ->
                     playingMode
 
                 other ->

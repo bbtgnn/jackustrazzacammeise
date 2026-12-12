@@ -21,7 +21,7 @@ Pure play loop is `begin`/`step` + Effect (test seam); `update`/`effectsToCmd` m
 
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
-import Domain.Match as Match exposing (Match, Phase(..), Prompt(..), RegStage(..))
+import Domain.Match as Match exposing (Match, Prompt(..), RegStage(..))
 import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
 import Html as Html
 import Html.Attributes as Attr
@@ -380,7 +380,7 @@ autoKick cfg model =
         promptI =
             Maybe.withDefault -1 (Session.promptSeat m)
     in
-    if Match.prompt m /= Nothing && not (seatIsCpu m promptI) && cfg.autoForSeat promptI then
+    if Match.isPrompting m && not (seatIsCpu m promptI) && cfg.autoForSeat promptI then
         afterMatch cfg model (Match.autoResolve m) True
 
     else if Match.isWaiting m && cfg.autoForSeat (Match.nextSeat m) then
@@ -589,7 +589,7 @@ view cfg model =
                     , Attr.classList [ ( "low", model.tLeft <= 30 && not (Match.timerExpired m) ) ]
                     ]
                     [ text
-                        (if Match.phase m == Match.Timer || Match.timerExpired m then
+                        (if Match.isTiming m || Match.timerExpired m then
                             "0:00"
 
                          else
@@ -705,14 +705,17 @@ actTitle m waiting =
         "Tocca a " ++ Session.seatName m (Match.nextSeat m)
 
     else
-        case Match.phase m of
-            Match.Timer ->
+        case Match.mode m of
+            Match.Timing ->
                 "Scarto del timer"
 
-            Match.Jack ->
+            Match.Jacking ->
                 "Scarti del Jack Rosso"
 
-            Match.Play ->
+            Match.Playing ->
+                "Turno di " ++ Session.seatName m (Match.nextSeat m)
+
+            Match.Prompting _ ->
                 "Turno di " ++ Session.seatName m (Match.nextSeat m)
 
 
@@ -725,7 +728,7 @@ actSubtitle m =
         cpu =
             seatIsCpu m i
     in
-    if Match.prompt m /= Nothing then
+    if Match.isPrompting m then
         "Si aspetta una scelta…"
 
     else if cpu then
@@ -855,11 +858,8 @@ promptOverlay cfg model =
         m =
             model.match
     in
-    case Match.prompt m of
-        Nothing ->
-            text ""
-
-        Just prompt ->
+    case Match.mode m of
+        Match.Prompting prompt ->
             let
                 seat =
                     Maybe.withDefault -1 (Session.promptSeat m)
@@ -996,6 +996,9 @@ promptOverlay cfg model =
                                     [ text "Fatto" ]
                                 ]
                             ]
+
+        _ ->
+            text ""
 
 
 pauseOverlay : ViewConfig msg -> Model -> Html msg

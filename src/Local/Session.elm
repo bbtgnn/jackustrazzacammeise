@@ -61,13 +61,10 @@ needsHumanTap autoplay m =
     if Match.isOver m then
         False
 
-    else if Match.prompt m /= Nothing then
+    else if not (Match.isPlaying m) then
         False
 
     else if Match.pendOwner m /= Nothing then
-        False
-
-    else if Match.phase m /= Play then
         False
 
     else if Match.timerExpired m && Match.claim m == Nothing then
@@ -179,21 +176,21 @@ afkFraction leftMs totalMs =
 
 promptSeat : Match -> Maybe Int
 promptSeat m =
-    case Match.prompt m of
-        Just (Match.Regolamento r) ->
+    case Match.mode m of
+        Match.Prompting (Match.Regolamento r) ->
             Just r.seat
 
-        Just (Match.Swap sp) ->
+        Match.Prompting (Match.Swap sp) ->
             Just sp.seat
 
-        Nothing ->
+        _ ->
             Nothing
 
 
 claimBanner : Match -> String
 claimBanner m =
-    case Match.prompt m of
-        Just _ ->
+    case Match.mode m of
+        Match.Prompting _ ->
             case promptSeat m of
                 Just i ->
                     seatName m i ++ " sta scegliendo…"
@@ -201,30 +198,28 @@ claimBanner m =
                 Nothing ->
                     "Scelta in corso…"
 
-        Nothing ->
-            case Match.phase m of
-                Match.Timer ->
-                    "Scarto del timer: " ++ String.fromInt (Match.discardX m) ++ " carte a testa"
+        Match.Timing ->
+            "Scarto del timer: " ++ String.fromInt (Match.discardX m) ++ " carte a testa"
 
-                Match.Jack ->
-                    "Jack Rosso: tutti scartano una carta"
+        Match.Jacking ->
+            "Jack Rosso: tutti scartano una carta"
 
-                Match.Play ->
-                    case Match.pendOwner m of
-                        Just o ->
-                            seatName m o ++ " prende!"
+        Match.Playing ->
+            case Match.pendOwner m of
+                Just o ->
+                    seatName m o ++ " prende!"
+
+                Nothing ->
+                    case Match.claim m of
+                        Just c ->
+                            claimLine m c
 
                         Nothing ->
-                            case Match.claim m of
-                                Just c ->
-                                    claimLine m c
+                            if Match.timerExpired m then
+                                "Tempo scaduto!"
 
-                                Nothing ->
-                                    if Match.timerExpired m then
-                                        "Tempo scaduto!"
-
-                                    else
-                                        ""
+                            else
+                                ""
 
 
 claimLine : Match -> Match.Claim -> String
