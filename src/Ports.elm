@@ -9,7 +9,8 @@ port module Ports exposing
     )
 
 {-| Peer (Table wire via PeerRoom), Media (FX), and settings storage.
-`peerCmd` ops: join/leave/presence/emit; `peerSub` events: joined/error/peers/st/act/left/host-gone.
+`peerCmd` ops: join/leave/presence/emit; `peerSub` events: joined/error/peers/st/act/left.
+`host-gone` decode retained in Elm as inert compat; JS no longer emits it (HostDeparted from PeersChanged debounce).
 -}
 
 import Json.Encode as Encode

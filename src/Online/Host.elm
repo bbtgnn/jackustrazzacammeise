@@ -8,6 +8,7 @@ module Online.Host exposing
     , bindingsFromPlans
     , decodeActMsg
     , decodePeersDelta
+    , encodeClosedSt
     , encodeEmitSt
     , fxFromLocal
     , init
@@ -633,6 +634,17 @@ encodeEmitSt snap =
         [ ( "op", Encode.string "emit" )
         , ( "topic", Encode.string "st" )
         , ( "data", Protocol.encodeSnapshot (Protocol.trimSnapshot snap) )
+        ]
+
+
+{-| Host leave: emit closed `st` before `leave` (policy lives in Elm).
+-}
+encodeClosedSt : Encode.Value
+encodeClosedSt =
+    Encode.object
+        [ ( "op", Encode.string "emit" )
+        , ( "topic", Encode.string "st" )
+        , ( "data", Encode.object [ ( "closed", Encode.int 1 ) ] )
         ]
 
 

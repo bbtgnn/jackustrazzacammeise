@@ -83,6 +83,9 @@ type alias Model =
     , hostRetries : Int
     , host : Host.HostState
     , guest : Guest.GuestState
+    , remoteHostId : Maybe String
+    , hostGoneArmed : Bool
+    , hostGoneCheck : Int
     }
 
 
@@ -126,6 +129,10 @@ type Msg
     | HostHeartbeat Time.Posix
     | HostMarkSent Float
     | PeerMsg Decode.Value
+    | PublishPresence Float
+    | GuestHiAfterPresence
+    | PeerLeaveAfterClosed
+    | HostGoneCheck Int
     | MediaIgnored
     | FxClear Int
     | MotionMsg Transition.AnimMsg
@@ -168,6 +175,9 @@ init flags =
       , hostRetries = 0
       , host = Host.init
       , guest = Guest.init
+      , remoteHostId = Nothing
+      , hostGoneArmed = False
+      , hostGoneCheck = 0
       }
     , Cmd.batch
         [ Ports.settingsLoad ()
@@ -644,6 +654,52 @@ update msg model =
 
         PeerMsg value ->
             handlePeerMsg value model
+
+        PublishPresence t ->
+            case Conn.role model.connection of
+                Just r ->
+                    let
+                        hiAfter =
+                            case r of
+                                Guest ->
+                                    Task.succeed () |> Task.perform (\_ -> GuestHiAfterPresence)
+
+                                _ ->
+                                    Cmd.none
+                    in
+                    ( model
+                    , Cmd.batch
+                        [ Ports.peerCmd (Conn.encodePresence (onlineDisplayName model) r t)
+                        , hiAfter
+                        ]
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        GuestHiAfterPresence ->
+            if isOnlineGuest model then
+                ( model, Ports.peerCmd (Guest.encodeEmitAct Protocol.Hi) )
+
+            else
+                ( model, Cmd.none )
+
+        PeerLeaveAfterClosed ->
+            ( model, Ports.peerCmd Conn.encodeLeave )
+
+        HostGoneCheck token ->
+            if token /= model.hostGoneCheck || not model.hostGoneArmed then
+                ( model, Cmd.none )
+
+            else if Conn.hostPresent (Conn.peers model.connection) then
+                ( { model | hostGoneArmed = False }, Cmd.none )
+
+            else
+                guestTableClosed "Il banco ha lasciato la partita."
+                    { model
+                        | hostGoneArmed = False
+                        , remoteHostId = Nothing
+                    }
 
         MediaIgnored ->
             ( model, Cmd.none )
@@ -1235,15 +1291,7 @@ randomCode seed0 =
 
 onlineDisplayName : Model -> String
 onlineDisplayName model =
-    let
-        n =
-            String.trim model.settings.oname
-    in
-    if n == "" then
-        "Giocatore"
-
-    else
-        String.left 12 n
+    Conn.trimDisplayName model.settings.oname
 
 
 beginOnline : Role -> Model -> ( Model, Cmd Msg )
@@ -1313,6 +1361,17 @@ leaveOnline model =
 
                 Nothing ->
                     Conn.step Reset model.connection |> Maybe.withDefault Conn.idle
+
+        leaveCmd =
+            case Conn.role model.connection of
+                Just Host ->
+                    Cmd.batch
+                        [ Ports.peerCmd Host.encodeClosedSt
+                        , Task.succeed () |> Task.perform (\_ -> PeerLeaveAfterClosed)
+                        ]
+
+                _ ->
+                    Ports.peerCmd Conn.encodeLeave
     in
     ( { model
         | connection = afterLeave
@@ -1324,8 +1383,11 @@ leaveOnline model =
         , paused = False
         , menuOpen = False
         , scheduleId = model.scheduleId + 1
+        , remoteHostId = Nothing
+        , hostGoneArmed = False
+        , hostGoneCheck = model.hostGoneCheck + 1
       }
-    , Ports.peerCmd Conn.encodeLeave
+    , leaveCmd
     )
 
 
@@ -1557,7 +1619,7 @@ handlePeerMsg value model =
                                         , onlineStatus = ""
                                         , hostRetries = 0
                                       }
-                                    , Cmd.none
+                                    , Task.perform (\p -> PublishPresence (toFloat (Time.posixToMillis p))) Time.now
                                     )
 
                                 Nothing ->
@@ -1566,7 +1628,7 @@ handlePeerMsg value model =
                         PeersChanged list ->
                             case Conn.step (PeersChanged list) model.connection of
                                 Just next ->
-                                    ( { model | connection = next }, Cmd.none )
+                                    syncHostWatch { model | connection = next } list
 
                                 Nothing ->
                                     ( model, Cmd.none )
@@ -1653,44 +1715,55 @@ handleGuestSt value model =
 
 guestTableClosed : String -> Model -> ( Model, Cmd Msg )
 guestTableClosed status model =
+    let
+        clearWatch m =
+            { m
+                | remoteHostId = Nothing
+                , hostGoneArmed = False
+                , hostGoneCheck = m.hostGoneCheck + 1
+            }
+    in
     case Conn.step HostDeparted model.connection of
         Just gone ->
-            ( { model
-                | connection = gone
-                , onlineStatus = status
-                , guest = Guest.init
-                , app = App.setup
-                , paused = False
-                , menuOpen = False
-                , scheduleId = model.scheduleId + 1
-                , fxOverlay = Fx.emptyOverlay
-              }
+            ( clearWatch
+                { model
+                    | connection = gone
+                    , onlineStatus = status
+                    , guest = Guest.init
+                    , app = App.setup
+                    , paused = False
+                    , menuOpen = False
+                    , scheduleId = model.scheduleId + 1
+                    , fxOverlay = Fx.emptyOverlay
+                }
             , Cmd.none
             )
 
         Nothing ->
             case Conn.step SnapshotClosed model.connection of
                 Just gone ->
-                    ( { model
-                        | connection = gone
-                        , onlineStatus = status
-                        , guest = Guest.init
-                        , app = App.setup
-                        , paused = False
-                        , menuOpen = False
-                        , scheduleId = model.scheduleId + 1
-                        , fxOverlay = Fx.emptyOverlay
-                      }
+                    ( clearWatch
+                        { model
+                            | connection = gone
+                            , onlineStatus = status
+                            , guest = Guest.init
+                            , app = App.setup
+                            , paused = False
+                            , menuOpen = False
+                            , scheduleId = model.scheduleId + 1
+                            , fxOverlay = Fx.emptyOverlay
+                        }
                     , Cmd.none
                     )
 
                 Nothing ->
-                    ( { model
-                        | onlineStatus = status
-                        , guest = Guest.init
-                        , app = App.setup
-                        , menuOpen = False
-                      }
+                    ( clearWatch
+                        { model
+                            | onlineStatus = status
+                            , guest = Guest.init
+                            , app = App.setup
+                            , menuOpen = False
+                        }
                     , Cmd.none
                     )
 
@@ -1703,7 +1776,7 @@ handlePeersWire value model =
                 Ok (PeersChanged list) ->
                     case Conn.step (PeersChanged list) model.connection of
                         Just next ->
-                            ( { model | connection = next }, Cmd.none )
+                            syncHostWatch { model | connection = next } list
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -1731,8 +1804,47 @@ handlePeersWire value model =
 
                             cpu =
                                 max 0 (min h.cpuFill (10 - List.length delta.peers))
+
+                            withCpu =
+                                { base | host = { h | cpuFill = cpu } }
                         in
-                        ( { base | host = { h | cpuFill = cpu } }, Cmd.none )
+                        syncHostWatch withCpu delta.peers
+
+
+{-| Guest: 5s debounce after peer list loses remote host → HostDeparted.
+-}
+syncHostWatch : Model -> List Conn.PeerInfo -> ( Model, Cmd Msg )
+syncHostWatch model peers =
+    if not (isOnlineGuest model) then
+        ( model, Cmd.none )
+
+    else if Conn.hostPresent peers then
+        let
+            hid =
+                peers
+                    |> List.filter (\p -> p.role == Just "host" && not p.sameTab)
+                    |> List.head
+                    |> Maybe.map .peer
+        in
+        ( { model
+            | remoteHostId = hid
+            , hostGoneArmed = False
+            , hostGoneCheck = model.hostGoneCheck + 1
+          }
+        , Cmd.none
+        )
+
+    else if model.remoteHostId /= Nothing && not model.hostGoneArmed then
+        let
+            token =
+                model.hostGoneCheck + 1
+        in
+        ( { model | hostGoneArmed = True, hostGoneCheck = token }
+        , Process.sleep 5000 |> Task.perform (\_ -> HostGoneCheck token)
+        )
+
+    else
+        ( model, Cmd.none )
 
 
 applyHostPresence : List String -> List { peer : String, name : String, sameTab : Bool } -> Model -> ( Model, Cmd Msg )

@@ -165,4 +165,46 @@ tests =
                                 Expect.fail (Decode.errorToString e)
                     ]
                     ()
+        , test "encodePresence shape + name trim at encode" <|
+            \_ ->
+                let
+                    value =
+                        Conn.encodePresence "  AnnabelleLong  " Conn.Guest 42
+
+                    decoded =
+                        Decode.decodeValue
+                            (Decode.map3 (\op name role -> ( op, name, role ))
+                                (Decode.field "op" Decode.string)
+                                (Decode.at [ "presence", "name" ] Decode.string)
+                                (Decode.at [ "presence", "role" ] Decode.string)
+                            )
+                            value
+                in
+                case decoded of
+                    Ok ( "presence", "AnnabelleLon", "guest" ) ->
+                        Expect.pass
+
+                    Ok other ->
+                        Expect.fail ("unexpected " ++ Debug.toString other)
+
+                    Err e ->
+                        Expect.fail (Decode.errorToString e)
+        , test "hostPresent detects remote host role" <|
+            \_ ->
+                let
+                    guestView =
+                        [ { peer = "host-id", name = "Banco", role = Just "host", sameTab = False, t = 1 }
+                        , { peer = "guest-id", name = "Ospite", role = Just "guest", sameTab = True, t = 2 }
+                        ]
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (Conn.hostPresent guestView)
+                    , \_ -> Expect.equal False (Conn.hostPresent lobbyPeers)
+                    , \_ ->
+                        Expect.equal False
+                            (Conn.hostPresent
+                                [ { peer = "only-me", name = "Me", role = Just "guest", sameTab = True, t = 1 } ]
+                            )
+                    ]
+                    ()
         ]

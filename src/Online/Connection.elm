@@ -9,6 +9,7 @@ module Online.Connection exposing
     , encodeLeave
     , encodePresence
     , hostPeer
+    , hostPresent
     , idle
     , isHostGone
     , isIdle
@@ -21,6 +22,7 @@ module Online.Connection exposing
     , role
     , step
     , tag
+    , trimDisplayName
     )
 
 {-| Serial online Table Connection lifecycle via phantom State tags.
@@ -352,6 +354,34 @@ hostPeer conn =
             Nothing
 
 
+{-| Remote host visible in a peer list (`role == host`, not same tab).
+-}
+hostPresent : List PeerInfo -> Bool
+hostPresent list =
+    List.any
+        (\p ->
+            p.role
+                == Just "host"
+                && not p.sameTab
+        )
+        list
+
+
+{-| Display name sanitize for join/presence encode (trim, empty→Giocatore, max 12).
+-}
+trimDisplayName : String -> String
+trimDisplayName raw =
+    let
+        n =
+            String.trim raw
+    in
+    if n == "" then
+        "Giocatore"
+
+    else
+        String.left 12 n
+
+
 tag : Connection -> String
 tag conn =
     case conn of
@@ -393,7 +423,7 @@ encodeJoin r c name =
                         False
                 )
           )
-        , ( "name", Encode.string name )
+        , ( "name", Encode.string (trimDisplayName name) )
         ]
 
 
@@ -408,7 +438,7 @@ encodePresence name r t =
         [ ( "op", Encode.string "presence" )
         , ( "presence"
           , Encode.object
-                [ ( "name", Encode.string name )
+                [ ( "name", Encode.string (trimDisplayName name) )
                 , ( "role"
                   , Encode.string
                         (case r of

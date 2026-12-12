@@ -1,5 +1,6 @@
 /**
  * PeerRoom (PeerJS) behind Elm peerCmd / peerSub ports.
+ * Transport only: join/leave/presence/emit + event fan-in.
  */
 (function (global) {
   var PREFIX = "jusc-ucs-";
@@ -249,9 +250,6 @@
 
   var room = null;
   var roomUnsub = [];
-  var hostGoneTimer = 0;
-  var hostPeerId = null;
-  var roomRole = null;
 
   function peerSend(app, msg) {
     if (app.ports && app.ports.peerSub) app.ports.peerSub.send(msg);
@@ -262,10 +260,6 @@
       try { u(); } catch (e) {}
     });
     roomUnsub = [];
-    clearTimeout(hostGoneTimer);
-    hostGoneTimer = 0;
-    hostPeerId = null;
-    roomRole = null;
     if (room) {
       var r = room;
       room = null;
@@ -273,11 +267,7 @@
     }
   }
 
-  function wireRoom(app, r, code, isHost, name) {
-    clearTimeout(hostGoneTimer);
-    hostGoneTimer = 0;
-    hostPeerId = null;
-    roomRole = isHost ? "host" : "guest";
+  function wireRoom(app, r, code, isHost) {
     room = r;
     roomUnsub.forEach(function (u) {
       try { u(); } catch (e) {}
@@ -292,24 +282,13 @@
             sameTab: !!p.sameTab
           };
         });
-        peerSend(app, { t: "peers", peers: peers, joined: ch.joined || [], left: ch.left || [], updated: ch.updated || [] });
-        if (!isHost) {
-          var h = peers.find(function (p) {
-            return p.presence && p.presence.role === "host" && !p.sameTab;
-          });
-          if (h) {
-            hostPeerId = h.peer;
-            clearTimeout(hostGoneTimer);
-            hostGoneTimer = 0;
-          } else if (hostPeerId && !hostGoneTimer) {
-            var prev = hostPeerId;
-            hostGoneTimer = setTimeout(function () {
-              if (!room) return;
-              var still = room.peers().some(function (p) { return p.peer === prev; });
-              if (!still) peerSend(app, { t: "host-gone" });
-            }, 5000);
-          }
-        }
+        peerSend(app, {
+          t: "peers",
+          peers: peers,
+          joined: ch.joined || [],
+          left: ch.left || [],
+          updated: ch.updated || []
+        });
       })
     );
     roomUnsub.push(
@@ -324,10 +303,6 @@
     );
     var mePeer = (r.peers().find(function (p) { return p.sameTab; }) || {}).peer || (isHost ? PREFIX + code : "");
     peerSend(app, { t: "joined", peer: mePeer, code: code, role: isHost ? "host" : "guest" });
-    r.presence({ name: name, role: isHost ? "host" : "guest", t: Date.now() }).catch(function () {});
-    if (!isHost) {
-      r.emit("act", { k: "hi" }).catch(function () {});
-    }
   }
 
   function attachPeerPorts(app) {
@@ -338,19 +313,15 @@
       if (op === "join") {
         var code = String(cmd.code || "").toLowerCase();
         var isHost = !!cmd.host;
-        var name = String(cmd.name || "Giocatore").slice(0, 12);
         clearRoom();
         PeerRoom.join(code, isHost)
           .then(function (r) {
-            wireRoom(app, r, code, isHost, name);
+            wireRoom(app, r, code, isHost);
           })
           .catch(function (e) {
             peerSend(app, { t: "error", code: (e && e.code) || "network" });
           });
       } else if (op === "leave") {
-        if (roomRole === "host" && room) {
-          try { room.emit("st", { closed: 1 }); } catch (e) {}
-        }
         clearRoom();
         peerSend(app, { t: "left" });
       } else if (op === "presence" && room) {
