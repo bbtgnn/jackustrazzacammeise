@@ -20,7 +20,10 @@ input.tx{
   width:100%;min-height:48px;border-radius:10px;border:1px solid var(--line);
   background:rgba(0,0,0,.28);color:var(--ink);padding:0 12px;font:inherit;
 }
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* Selective: heavy juice only (mirrors Elm reducedMotionSkips: fly/jackpot/sparks). Toast/shout keep CSS motion. */
+@media (prefers-reduced-motion:reduce){
+  .fly,.fly *,.star,.star *{animation:none!important;transition:none!important}
+}
 .card.in,.slot.in{animation:slap .28s cubic-bezier(.2,1.4,.5,1)}
 @keyframes slap{from{transform:scale(1.45) translateY(40px);opacity:0}to{transform:none;opacity:1}}
 .fl{position:absolute;left:50%;top:-8px;z-index:4;font-family:Bungee;color:var(--acc);font-size:24px;pointer-events:none;animation:up 2.2s ease-out forwards;text-shadow:0 2px 0 rgba(0,0,0,.6)}

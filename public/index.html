@@ -30,18 +30,13 @@
     if (base) base.setAttribute("href", "/");
   }
   var KEY = "jusc-setup-v1";
-  var TK = { slow: { show: 1800, fly: 1900 }, norm: { show: 1150, fly: 1300 }, fast: { show: 600, fly: 700 } };
-  var tk = "norm";
-  var soundOn = true;
-  try {
-    var saved = JSON.parse(localStorage.getItem(KEY) || "{}");
-    if (saved && saved.tk) tk = saved.tk;
-    if (saved && saved.sound != null) soundOn = saved.sound === "1";
-  } catch (e) {}
-  audio.setSoundEnabled(soundOn);
   var RAINBOW = ["#ffe066", "#ff8a3d", "#ff5c8a", "#c77dff", "#4fc3ff", "#7ee081"];
-  function reduced() {
-    return matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Mirrors Elm Fx.reducedMotionSkips kinds. */
+  function reducedMotionSkips(kind) {
+    return kind === "fly" || kind === "jackpot" || kind === "sparks";
+  }
+  function skipsHeavy(kind) {
+    return reducedMotionSkips(kind) && matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   function rand(n) {
     return Math.floor(Math.random() * n);
@@ -57,7 +52,7 @@
     }).join("");
   }
   function sparks(cols, N) {
-    if (reduced()) return;
+    if (skipsHeavy("sparks")) return;
     var cx = innerWidth / 2, cy = innerHeight * 0.42;
     for (var k = 0; k < N; k++) {
       var s = document.createElement("span");
@@ -81,13 +76,12 @@
   function jackpot(i, lv) {
     var el = seatEl(i), pile = document.getElementById("pile");
     if (!el || !pile) return;
-    audio.playSfx("jack");
     var t = document.createElement("div");
     t.className = "jp" + (lv > 1 ? " gold" : "");
     t.innerHTML = letters(lv > 1 ? "MAZZETTO D'ORO!" : "BEL MAZZETTO!", 45, lv > 1 ? RAINBOW : null);
     document.body.appendChild(t);
     setTimeout(function () { t.remove(); }, 2100);
-    if (reduced()) return;
+    if (skipsHeavy("jackpot")) return;
     var a = pile.getBoundingClientRect();
     var b = (el.querySelector(".dk") || el).getBoundingClientRect();
     var cx = a.left + a.width / 2, cy = a.top + a.height / 2;
@@ -116,12 +110,11 @@
       setTimeout(function (el) { return function () { el.remove(); }; }(s), dur + 600);
     }
   }
-  function flyToChip(i) {
+  function flyToChip(i, fly) {
     var pile = document.getElementById("pile"), el = seatEl(i);
-    if (!pile || !el || reduced()) return;
+    if (!pile || !el || skipsHeavy("fly")) return;
     var a = pile.getBoundingClientRect();
     var b = (el.querySelector(".dk") || el).getBoundingClientRect();
-    var fly = (TK[tk] || TK.norm).fly;
     var dx = b.left + b.width / 2 - (a.left + a.width / 2);
     var dy = b.top + b.height / 2 - (a.top + a.height / 2);
     var slots = pile.querySelectorAll(".slot, .card");
@@ -150,13 +143,11 @@
       setTimeout(function () { c.remove(); }, fly * 1.6 + 400);
     });
   }
-  function animTake(i, n, big) {
-    audio.playSfx("take");
+  function animTake(i, n, big, fly) {
     var el = seatEl(i);
     if (!el) return;
     if (big) jackpot(i, big);
-    flyToChip(i);
-    var sp = TK[tk] || TK.norm;
+    flyToChip(i, fly);
     setTimeout(function () {
       var f = document.createElement("span");
       f.className = "fl";
@@ -167,18 +158,18 @@
       void el.offsetWidth;
       el.classList.add("got");
       setTimeout(function () { el.classList.remove("got"); }, 1700);
-    }, sp.fly * 0.75);
+    }, fly * 0.75);
   }
   function applyFx(e) {
     if (!e || typeof e !== "object") return;
     if (e.t === "take") {
       audio.audioInit();
-      animTake(+e.o, +e.n, +e.big || 0);
+      var fly = +e.fly || 1300;
+      animTake(+e.o, +e.n, +e.big || 0, fly);
     } else if (e.t === "shout") {
       audio.audioInit();
       var w = String(e.w || "");
-      audio.playSfx("sh_" + w);
-      if (!reduced()) {
+      if (!skipsHeavy("sparks")) {
         sparks(
           w === "papi" ? ["#ffe066", "#ffd23f", "#fff6c8"] :
           w === "mama" ? ["#ff6fae", "#ffb3d6", "#ffffff"] :
@@ -202,11 +193,6 @@
       app.ports.settingsSave.subscribe(function (value) {
         try {
           localStorage.setItem(KEY, JSON.stringify(value));
-          if (value && value.tk) tk = value.tk;
-          if (value && value.sound != null) {
-            soundOn = value.sound === "1";
-            audio.setSoundEnabled(soundOn);
-          }
         } catch (e) {}
       });
     }
@@ -221,11 +207,6 @@
           try {
             parsed = JSON.parse(raw);
           } catch (e) {}
-        }
-        if (parsed && parsed.tk) tk = parsed.tk;
-        if (parsed && parsed.sound != null) {
-          soundOn = parsed.sound === "1";
-          audio.setSoundEnabled(soundOn);
         }
         if (app.ports.settingsLoaded) {
           app.ports.settingsLoaded.send(parsed && typeof parsed === "object" ? parsed : {});

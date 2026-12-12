@@ -811,7 +811,7 @@ afterMatch model m reschedule =
 
         mediaCmd =
             gated
-                |> Fx.mediaCmds
+                |> Fx.mediaCmds model.settings.tk
                 |> List.map Ports.mediaCmd
                 |> Cmd.batch
 
@@ -1809,7 +1809,7 @@ applyGuestAccepted g1 snap model =
 
         mediaCmd =
             gated
-                |> Fx.mediaCmds
+                |> Fx.mediaCmds model.settings.tk
                 |> List.map Ports.mediaCmd
                 |> Cmd.batch
 

@@ -1,5 +1,6 @@
 /**
  * Thin media port: unlock AudioContext, named SFX presets, buzz/vibrate.
+ * Plays when commanded — Elm `gateSound` owns settings; no local soundOn gate.
  *
  * mediaCmd JSON (preferred):
  *   { op: "unlock" }
@@ -11,16 +12,10 @@
  *   { t: "buzz", ms: number | number[] }
  */
 (function (global) {
-  var soundOn = true;
   var AC = null;
   var NB = null;
 
-  function soundEnabled() {
-    return soundOn;
-  }
-
   function audioInit() {
-    if (!soundEnabled()) return;
     try {
       AC = AC || new (global.AudioContext || global.webkitAudioContext)();
       if (AC.resume) AC.resume();
@@ -34,7 +29,7 @@
     type = type || "square";
     v = v == null ? 0.05 : v;
     when = when || 0;
-    if (!AC || !soundEnabled()) return;
+    if (!AC) return;
     try {
       var t = AC.currentTime + when;
       var o = AC.createOscillator();
@@ -52,7 +47,7 @@
   function nt(f, t, d, type, v, f2, vib) {
     type = type || "square";
     v = v == null ? 0.05 : v;
-    if (!AC || !soundEnabled()) return;
+    if (!AC) return;
     try {
       var t0 = AC.currentTime + t;
       var o = AC.createOscillator();
@@ -80,7 +75,7 @@
 
   function drum(k, t, v) {
     v = v == null ? 1 : v;
-    if (!AC || !soundEnabled()) return;
+    if (!AC) return;
     try {
       var t0 = AC.currentTime + t;
       if (k === "k") {
@@ -203,9 +198,6 @@
     handleMediaCmd: handleMediaCmd,
     audioInit: audioInit,
     playSfx: playSfx,
-    buzz: buzz,
-    setSoundEnabled: function (on) {
-      soundOn = !!on;
-    }
+    buzz: buzz
   };
 })(typeof window !== "undefined" ? window : globalThis);

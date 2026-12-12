@@ -60,6 +60,39 @@ mediaCodecTests =
                             , ( "big", Encode.int 1 )
                             ]
                         )
+        , test "mediaCmds adds fly ms from Speed on take payload" <|
+            \_ ->
+                Expect.all
+                    [ \_ ->
+                        Fx.mediaCmds Norm [ Fx.Take { owner = 0, n = 3, big = 0 } ]
+                            |> List.head
+                            |> Expect.equal
+                                (Just
+                                    (Encode.object
+                                        [ ( "t", Encode.string "take" )
+                                        , ( "o", Encode.int 0 )
+                                        , ( "n", Encode.int 3 )
+                                        , ( "big", Encode.int 0 )
+                                        , ( "fly", Encode.int 1300 )
+                                        ]
+                                    )
+                                )
+                    , \_ ->
+                        Fx.mediaCmds Fast [ Fx.Take { owner = 1, n = 1, big = 0 } ]
+                            |> List.head
+                            |> Expect.equal
+                                (Just
+                                    (Encode.object
+                                        [ ( "t", Encode.string "take" )
+                                        , ( "o", Encode.int 1 )
+                                        , ( "n", Encode.int 1 )
+                                        , ( "big", Encode.int 0 )
+                                        , ( "fly", Encode.int 700 )
+                                        ]
+                                    )
+                                )
+                    ]
+                    ()
         , test "toast / shout encode oracle-shaped payloads" <|
             \_ ->
                 Expect.all
@@ -131,7 +164,7 @@ soundGateTests =
                     , Fx.Shout "papi"
                     , Fx.Take { owner = 0, n = 5, big = 2 }
                     ]
-                    |> Fx.mediaCmds
+                    |> Fx.mediaCmds Norm
                     |> List.all mediaTypeIsNotAudioOnly
                     |> Expect.equal True
         , test "sound=True keeps sfx and buzz" <|
@@ -143,7 +176,7 @@ soundGateTests =
                 Expect.equal ev (Fx.gateSound True ev)
         , test "mediaCmds omits toast (Elm overlay), keeps sfx/buzz/take/shout" <|
             \_ ->
-                Fx.mediaCmds
+                Fx.mediaCmds Norm
                     [ Fx.Toast { big = "Hi", sub = "" }
                     , Fx.Sfx "slap"
                     , Fx.Shout "mama"
@@ -183,7 +216,7 @@ diffTests =
                     , \_ -> hasBuzz 25 (Fx.diff m0 m1) |> Expect.equal True
                     ]
                     ()
-        , test "K claim start → power + shout papi" <|
+        , test "K claim start → power + shout papi + sh_papi sfx" <|
             \_ ->
                 let
                     m0 =
@@ -191,10 +224,14 @@ diffTests =
 
                     m1 =
                         Match.apply Step m0
+
+                    fx =
+                        Fx.diff m0 m1
                 in
                 Expect.all
-                    [ \_ -> hasKind (Fx.Sfx "power") (Fx.diff m0 m1) |> Expect.equal True
-                    , \_ -> hasKind (Fx.Shout "papi") (Fx.diff m0 m1) |> Expect.equal True
+                    [ \_ -> hasKind (Fx.Sfx "power") fx |> Expect.equal True
+                    , \_ -> hasKind (Fx.Shout "papi") fx |> Expect.equal True
+                    , \_ -> hasKind (Fx.Sfx "sh_papi") fx |> Expect.equal True
                     ]
                     ()
         , test "claim resolves to pend → toast a segno" <|
@@ -228,7 +265,7 @@ diffTests =
                     , \_ -> Match.pendOwner afterPay |> Expect.equal (Just 0)
                     ]
                     ()
-        , test "pend take → Take event with owner/n (no Match.apply in Fx)" <|
+        , test "pend take → Take + Sfx take (Elm owns audio)" <|
             \_ ->
                 let
                     m0 =
@@ -256,10 +293,68 @@ diffTests =
                             )
                             fx
                             |> Expect.equal True
+                    , \_ -> hasKind (Fx.Sfx "take") fx |> Expect.equal True
+                    , \_ -> hasKind (Fx.Sfx "jack") fx |> Expect.equal False
                     , \_ -> Match.center afterTake |> Expect.equal []
                     ]
                     ()
-        , test "first-card jolly → shout culo + slap" <|
+        , test "big take → Sfx take + Sfx jack" <|
+            \_ ->
+                let
+                    -- Fat center (≥20 takeScore) then Asso claim → pend → take.
+                    m0 =
+                        Match.fromLayout
+                            { seats =
+                                [ { name = "A", cards = [ card 1 "A" "♠", card 3 "7" "♣" ], cpu = True }
+                                , { name = "B", cards = [ card 2 "4" "♥", card 4 "8" "♦" ], cpu = True }
+                                ]
+                            , center =
+                                [ card 30 "JK" ""
+                                , card 31 "J" "♥"
+                                , card 32 "K" "♠"
+                                , card 33 "A" "♦"
+                                , card 34 "2" "♣"
+                                , card 35 "3" "♥"
+                                , card 36 "5" "♠"
+                                , card 37 "6" "♦"
+                                , card 38 "7" "♣"
+                                , card 39 "8" "♠"
+                                , card 40 "9" "♥"
+                                , card 41 "10" "♣"
+                                ]
+                            , next = 0
+                            , timerSet = 480
+                            , discardX = 2
+                            }
+
+                    afterPay =
+                        Match.apply Step (Match.apply Step m0)
+
+                    afterTake =
+                        Match.apply Step afterPay
+
+                    fx =
+                        Fx.diff afterPay afterTake
+                in
+                Expect.all
+                    [ \_ -> Match.pendOwner afterPay |> Expect.equal (Just 0)
+                    , \_ ->
+                        List.any
+                            (\e ->
+                                case e of
+                                    Fx.Take t ->
+                                        t.big > 0
+
+                                    _ ->
+                                        False
+                            )
+                            fx
+                            |> Expect.equal True
+                    , \_ -> hasKind (Fx.Sfx "take") fx |> Expect.equal True
+                    , \_ -> hasKind (Fx.Sfx "jack") fx |> Expect.equal True
+                    ]
+                    ()
+        , test "first-card jolly → shout culo + slap + sh_culo sfx" <|
             \_ ->
                 let
                     m0 =
@@ -273,6 +368,7 @@ diffTests =
                 in
                 Expect.all
                     [ \_ -> hasKind (Fx.Shout "culo") fx |> Expect.equal True
+                    , \_ -> hasKind (Fx.Sfx "sh_culo") fx |> Expect.equal True
                     , \_ -> hasKind (Fx.Sfx "slap") fx |> Expect.equal True
                     ]
                     ()

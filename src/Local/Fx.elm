@@ -174,14 +174,26 @@ gateSound sound events =
 
 
 {-| Port-bound media: sfx, buzz, take, shout (sparks + sh\_\* tones). Toast stays in Elm.
+Take payloads include `fly` ms from Speed so JS does not mirror tk settings.
 -}
-mediaCmds : List Fx -> List Encode.Value
-mediaCmds events =
+mediaCmds : Speed -> List Fx -> List Encode.Value
+mediaCmds speed events =
     List.filterMap
         (\fx ->
             case fx of
                 Toast _ ->
                     Nothing
+
+                Take t ->
+                    Just
+                        (Encode.object
+                            [ ( "t", Encode.string "take" )
+                            , ( "o", Encode.int t.owner )
+                            , ( "n", Encode.int t.n )
+                            , ( "big", Encode.int t.big )
+                            , ( "fly", Encode.int (tkMs speed).fly )
+                            ]
+                        )
 
                 _ ->
                     Just (encode fx)
@@ -369,20 +381,36 @@ takeEvents prev next =
                     wasEmpty =
                         seatDeckLen prev o == 0
 
+                    takeSfx =
+                        Sfx "take"
+                            :: (if big > 0 then
+                                    [ Sfx "jack" ]
+
+                                else
+                                    []
+                               )
+
                     dead =
                         if wasEmpty then
-                            [ Shout "dead" ]
+                            shoutFx "dead"
 
                         else
                             []
                 in
-                dead ++ [ Take { owner = o, n = n, big = big } ]
+                takeSfx ++ dead ++ [ Take { owner = o, n = n, big = big } ]
 
             else
                 []
 
         _ ->
             []
+
+
+{-| Shout visual + gated SFX key (`sh_<word>`) so Elm `gateSound` owns audio.
+-}
+shoutFx : String -> List Fx
+shoutFx w =
+    [ Sfx ("sh_" ++ w), Shout w ]
 
 
 slapEvents : Match -> Match -> List Fx
@@ -418,7 +446,7 @@ slapEvents prev next =
 
             culo =
                 if firstSpecial then
-                    [ Shout "culo" ]
+                    shoutFx "culo"
 
                 else
                     []
@@ -481,7 +509,7 @@ claimEvents prev next =
             let
                 papi =
                     if cl.kind == "K" then
-                        [ Shout "papi" ]
+                        shoutFx "papi"
 
                     else
                         []
@@ -516,7 +544,7 @@ blockEvents prev next =
                                )
                 in
                 if mama then
-                    [ Sfx "block", Shout "mama" ]
+                    Sfx "block" :: shoutFx "mama"
 
                 else if Maybe.map .last (Match.claim prev) == Just True then
                     [ Sfx "block"
