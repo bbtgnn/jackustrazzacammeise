@@ -65,4 +65,4 @@
 - **Do:** Commit on `coord/elm-rebuild`; push `origin/coord/elm-rebuild` (never main). Check off issue 05 ACs. Update this plan + `.scratch/fx-ports-cleanup/COORDINATOR.md` ledger with SHA; note round closed (06 remains backlog).
 - **Why:** Persist item 05; close this cleanup round.
 - **UAT:** `git log -1` shows commit; remote branch updated; issue ACs checked; Parent UAT bullets still in this plan for human smoke.
-- **Landed:** `115e452` on `coord/elm-rebuild`; pushed `origin/coord/elm-rebuild`; issue ACs checked + Status done; COORDINATOR round closed (05 done; 06 backlog); Parent UAT bullets remain in §1 for human smoke.
+- **Landed:** `f93eb78` on `coord/elm-rebuild`; pushed `origin/coord/elm-rebuild`; issue ACs checked + Status done; COORDINATOR round closed (05 done; 06 backlog); Parent UAT bullets remain in §1 for human smoke.

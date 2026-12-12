@@ -19,7 +19,7 @@
 | 02-reduced-settings | done | `7a0af63` | `.scratch/fx-ports-cleanup/02-reduced-settings/PLAN.md` | landed |
 | 03-take-fx-elm | done | `5446c7e` | `.scratch/fx-ports-cleanup/03-take-fx-elm/PLAN.md` | landed; elm-watch DX preserved |
 | 04-jackpot-sparks | done | `18e6526` | `.scratch/fx-ports-cleanup/04-jackpot-sparks/PLAN.md` | landed; elm-watch DX preserved |
-| 05-audio-only-applyfx | done | `115e452` | `.scratch/fx-ports-cleanup/05-audio-only-applyfx/PLAN.md` | landed; round closed; elm-watch DX preserved |
+| 05-audio-only-applyfx | done | `f93eb78` | `.scratch/fx-ports-cleanup/05-audio-only-applyfx/PLAN.md` | landed; round closed; elm-watch DX preserved |
 | 06-backlog-peer-thin | backlog | — | — | not this round |
 
 ## Landed
@@ -29,7 +29,7 @@
 - **02-reduced-settings** — `7a0af63` (2026-12-12): Elm owns sound + take `fly` ms; JS prep `skipsHeavy`; selective reduced-motion CSS; 147 tests
 - **03-take-fx-elm** — `5446c7e` (2026-12-12): Elm take fly/+n/`got`; drop JS `seatEl`/`animTake`/`flyToChip`; thin jackpot bridge; 149 tests
 - **04-jackpot-sparks** — `18e6526` (2026-12-12): Elm jackpot banner/particles + shout sparks; drop JS juice; 151 tests
-- **05-audio-only-applyfx** — `115e452` (2026-12-12): mediaCmd unlock/sfx/buzz only; drop shout applyFx stub; round closed (06 backlog)
+- **05-audio-only-applyfx** — `f93eb78` (2026-12-12): mediaCmd unlock/sfx/buzz only; drop shout applyFx stub; round closed (06 backlog)
 
 ## Decisions
 
