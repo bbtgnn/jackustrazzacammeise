@@ -1,0 +1,19 @@
+{
+  "name": "example-html-css",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "gen": "pnpm --filter @loom/cli run build && node ../../packages/cli/dist/cli.js gen design.json --out .",
+    "build": "pnpm run gen && ELM_HOME=${ELM_HOME:-../../.elm-home} elm make Main.elm --output=main.js",
+    "dev": "pnpm run build && serve -l 4173 ."
+  },
+  "dependencies": {
+    "@loom/cli": "workspace:*",
+    "@loom/preset-default": "workspace:*"
+  },
+  "devDependencies": {
+    "elm": "0.19.1-6",
+    "serve": "^14.2.4"
+  }
+}

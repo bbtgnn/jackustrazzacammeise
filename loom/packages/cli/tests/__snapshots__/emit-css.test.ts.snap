@@ -9,22 +9,159 @@ exports[`emitCss > emits loom.css for the Button fixture (golden snapshot) 1`] =
 
 @layer loom.tokens {
   :root {
-    --color-accent: oklch(0.72 0.18 30);
+    --color-accent: oklch(0.45 0.18 30);
+    --color-accent-fg: oklch(0.98 0 0);
     --color-fg: oklch(0.2 0 0);
+    --color-muted: oklch(0.94 0.01 260);
+    --color-surface: oklch(1 0 0);
     --color-ring: oklch(0.5 0.1 250);
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-4: 1rem;
     --radius-md: 0.125rem;
+    --size-target-min: 24px;
   }
 }
 
 @layer loom.recipes {
   .ui-button {
     display: inline-flex;
-    color: oklch(0.2 0 0);
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
     border-radius: 0.125rem;
+    min-height: 24px;
+    min-width: 24px;
+    color: oklch(0.2 0 0);
+    border: none;
+    cursor: pointer;
     padding: 2px 6px;
     @media (prefers-reduced-motion: no-preference) {
       transition: background-color 150ms ease;
     }
+    &:focus-visible {
+      outline: 2px solid oklch(0.5 0.1 250);
+      outline-offset: 2px;
+    }
+    &[data-disabled] {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    @media (hover: hover) {
+      &:hover:not([data-disabled]) {
+        opacity: 0.9;
+      }
+    }
+  }
+
+  .ui-button--intent-primary {
+    background: oklch(0.45 0.18 30);
+    color: oklch(0.98 0 0);
+  }
+
+  .ui-button--intent-ghost {
+    background: transparent;
+    @media (hover: hover) {
+      &:hover:not([data-disabled]) {
+        background: oklch(0.94 0.01 260);
+        opacity: 1;
+      }
+    }
+  }
+
+  .ui-button--size-sm {
+    padding-inline: 0.5rem;
+    padding-block: 0.25rem;
+  }
+
+  .ui-button--size-md {
+    padding-inline: 1rem;
+    padding-block: 0.5rem;
+  }
+
+  .ui-tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    &[data-orientation=vertical] {
+      flex-direction: row;
+      align-items: stretch;
+    }
+  }
+
+  .ui-tabs__list {
+    display: flex;
+    gap: 0.25rem;
+    border-bottom: 1px solid oklch(0.94 0.01 260);
+    &[data-orientation=horizontal] {
+      flex-direction: row;
+    }
+    &[data-orientation=vertical] {
+      flex-direction: column;
+      border-bottom: none;
+      border-inline-end: 1px solid oklch(0.94 0.01 260);
+    }
+  }
+
+  .ui-tabs__trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding-inline: 1rem;
+    padding-block: 0.5rem;
+    min-height: 24px;
+    color: oklch(0.2 0 0);
+    background: transparent;
+    border: none;
+    border-radius: 0.125rem;
+    cursor: pointer;
+    &:focus-visible {
+      outline: 2px solid oklch(0.5 0.1 250);
+      outline-offset: 2px;
+    }
+    &[data-selected] {
+      color: oklch(0.45 0.18 30);
+      background: oklch(0.94 0.01 260);
+    }
+    &[data-disabled] {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    @media (hover: hover) {
+      &:hover:not([data-disabled]) {
+        background: oklch(0.94 0.01 260);
+      }
+    }
+    &[data-orientation=horizontal] {
+      justify-content: center;
+    }
+    &[data-orientation=vertical] {
+      justify-content: flex-start;
+      width: 100%;
+    }
+  }
+
+  .ui-tabs__panel {
+    padding: 1rem;
+    color: oklch(0.2 0 0);
+    &[data-selected] {
+      display: block;
+    }
+  }
+
+  .ui-popover__trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding-inline: 1rem;
+    padding-block: 0.5rem;
+    min-height: 24px;
+    border-radius: 0.125rem;
+    color: oklch(0.2 0 0);
+    background: oklch(0.94 0.01 260);
+    border: none;
+    cursor: pointer;
     &:focus-visible {
       outline: 2px solid oklch(0.5 0.1 250);
       outline-offset: 2px;
@@ -36,13 +173,86 @@ exports[`emitCss > emits loom.css for the Button fixture (golden snapshot) 1`] =
     }
   }
 
-  .ui-button--intent-primary {
-    background: oklch(0.72 0.18 30);
+  .ui-popover__popup {
+    padding: 1rem;
+    border-radius: 0.125rem;
+    background: oklch(1 0 0);
+    color: oklch(0.2 0 0);
+    border: 1px solid oklch(0.94 0.01 260);
+    &:is([data-open], :popover-open, [open]) {
+      display: block;
+    }
   }
 
-  .ui-button--intent-ghost {
+  .ui-dialog__trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding-inline: 1rem;
+    padding-block: 0.5rem;
+    min-height: 24px;
+    border-radius: 0.125rem;
+    color: oklch(0.98 0 0);
+    background: oklch(0.45 0.18 30);
+    border: none;
+    cursor: pointer;
+    &:focus-visible {
+      outline: 2px solid oklch(0.5 0.1 250);
+      outline-offset: 2px;
+    }
+    @media (hover: hover) {
+      &:hover:not([data-disabled]) {
+        opacity: 0.9;
+      }
+    }
+  }
+
+  .ui-dialog__popup {
+    padding: 1rem;
+    border-radius: 0.125rem;
+    background: oklch(1 0 0);
+    color: oklch(0.2 0 0);
+    border: 1px solid oklch(0.94 0.01 260);
+    max-width: 28rem;
+    &:is([data-open], :popover-open, [open]) {
+      display: block;
+    }
+  }
+
+  .ui-dialog__title {
+    margin: 0;
+    color: oklch(0.2 0 0);
+    font-weight: 600;
+  }
+
+  .ui-dialog__description {
+    margin: 0;
+    color: oklch(0.2 0 0);
+    opacity: 0.8;
+  }
+
+  .ui-dialog__close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 24px;
+    min-width: 24px;
+    padding-inline: 0.5rem;
+    border-radius: 0.125rem;
+    color: oklch(0.2 0 0);
     background: transparent;
-    transition: none;
+    border: none;
+    cursor: pointer;
+    &:focus-visible {
+      outline: 2px solid oklch(0.5 0.1 250);
+      outline-offset: 2px;
+    }
+    @media (hover: hover) {
+      &:hover:not([data-disabled]) {
+        background: oklch(0.94 0.01 260);
+      }
+    }
   }
 }
 "

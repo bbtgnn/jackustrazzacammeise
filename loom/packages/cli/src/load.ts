@@ -1,6 +1,6 @@
+import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   isPlainObject,
   merge,
@@ -8,23 +8,12 @@ import {
   type JsonValue,
 } from "./merge.js";
 
-const PACKAGE_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-);
+const require = createRequire(import.meta.url);
 
-const PRESET_IDS: Record<string, string> = {
-  "@loom/preset-default": path.join(
-    PACKAGE_ROOT,
-    "fixtures/preset-default/design.json",
-  ),
-};
-
-/** Resolve an extends entry to an absolute path (relative to `fromDir` or known preset). */
+/** Resolve an extends entry to an absolute path (package id or relative to `fromDir`). */
 export function resolveExtends(entry: string, fromDir: string): string {
-  const preset = PRESET_IDS[entry];
-  if (preset !== undefined) {
-    return preset;
+  if (entry.startsWith("@loom/")) {
+    return require.resolve(`${entry}/design.json`);
   }
   return path.resolve(fromDir, entry);
 }

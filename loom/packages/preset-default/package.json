@@ -1,0 +1,9 @@
+{
+  "name": "@loom/preset-default",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./design.json": "./design.json"
+  }
+}

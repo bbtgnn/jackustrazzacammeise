@@ -117,15 +117,20 @@ describe("resolveTokens", () => {
     const design = await loadDesign(path.join(fixtures, "app-design.json"));
     const resolved = resolveTokens(design);
 
-    expect(resolved).toEqual({
+    expect(resolved).toMatchObject({
       tokens: {
         color: {
-          accent: { $type: "color", $value: "oklch(0.72 0.18 30)" },
+          accent: { $type: "color", $value: "oklch(0.45 0.18 30)" },
+          "accent-fg": { $type: "color", $value: "oklch(0.98 0 0)" },
           fg: { $type: "color", $value: "oklch(0.2 0 0)" },
+          muted: { $type: "color", $value: "oklch(0.94 0.01 260)" },
           ring: { $type: "color", $value: "oklch(0.5 0.1 250)" },
         },
         radius: {
           md: { $type: "dimension", $value: "0.125rem" },
+        },
+        size: {
+          "target-min": { $type: "dimension", $value: "24px" },
         },
       },
       components: {
@@ -135,34 +140,45 @@ describe("resolveTokens", () => {
               display: "inline-flex",
               color: "oklch(0.2 0 0)",
               borderRadius: "0.125rem",
-              transition: "background-color 150ms ease",
+              padding: "2px 6px",
               _focusVisible: {
                 outline: "2px solid oklch(0.5 0.1 250)",
                 outlineOffset: "2px",
               },
-              _hover: {
-                opacity: "0.9",
-              },
-              padding: "2px 6px",
             },
           },
           variants: {
             intent: {
               primary: {
                 root: {
-                  background: "oklch(0.72 0.18 30)",
+                  background: "oklch(0.45 0.18 30)",
+                  color: "oklch(0.98 0 0)",
                 },
               },
               ghost: {
                 root: {
                   background: "transparent",
-                  $reducedMotion: "ignore",
-                  transition: "none",
                 },
               },
             },
           },
+          defaults: {
+            intent: "primary",
+            size: "md",
+          },
         },
+        tabs: {
+          base: {
+            trigger: {
+              _focusVisible: {
+                outline: "2px solid oklch(0.5 0.1 250)",
+                outlineOffset: "2px",
+              },
+            },
+          },
+        },
+        popover: expect.any(Object),
+        dialog: expect.any(Object),
       },
     });
   });

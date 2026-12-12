@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@loom/contract": "workspace:*",
+    "@loom/preset-default": "workspace:*",
     "ajv": "^8.17.1",
     "commander": "^13.1.0",
     "culori": "^4.0.1"

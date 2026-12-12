@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loom html-css demo</title>
+    <link rel="stylesheet" href="./loom.css" />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        color: oklch(0.2 0 0);
+        background: oklch(0.98 0.005 260);
+      }
+      .demo {
+        max-width: 40rem;
+        margin: 0 auto;
+        padding: 2rem 1rem 4rem;
+        display: flex;
+        flex-direction: column;
+        gap: 2rem;
+      }
+      .demo section {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+      .demo h1,
+      .demo h2 {
+        margin: 0;
+      }
+      .demo-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="./main.js"></script>
+    <script>
+      Elm.Main.init({ node: document.getElementById("app") });
+    </script>
+  </body>
+</html>
