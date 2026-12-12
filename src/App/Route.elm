@@ -33,7 +33,6 @@ import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
-import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
 import Settings exposing (Speed)
@@ -43,9 +42,7 @@ import Time
 type alias Msgs msg =
     { setup : Setup.Msg -> msg
     , lobby : Lobby.Msg -> msg
-    , local : LocalTable.Msg -> msg
-    , host : HostTable.Msg -> msg
-    , guest : GuestTable.Msg -> msg
+    , table : TableDriver.Msg -> msg
     , over : Over.Msg -> msg
     , hostGoneCheck : Int -> msg
     }
@@ -85,7 +82,10 @@ handleSetup msgs setupMsg model =
                             ( local1, effects ) =
                                 LocalTable.begin (TableDriver.localConfig model1) model1.env.seed
                         in
-                        TableDriver.applyLocal model1 Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
+                        TableDriver.apply model1
+                            Nothing
+                            (Screen.Local local1)
+                            (Cmd.map (msgs.table << TableDriver.Local) (LocalTable.effectsToCmd effects))
 
                 Setup.RequestEnterLobby ->
                     let
@@ -191,7 +191,10 @@ handleLobby msgs lobbyMsg model =
                         Ok ( host0, hcmd ) ->
                             let
                                 ( m2, acmd ) =
-                                    TableDriver.applyHost model1 Nothing host0 hcmd msgs.host
+                                    TableDriver.apply model1
+                                        Nothing
+                                        (Screen.Host host0)
+                                        (Cmd.map (msgs.table << TableDriver.Host) hcmd)
                             in
                             ( m2, Cmd.batch [ mapped, acmd ] )
 
@@ -231,10 +234,13 @@ handleOver msgs overMsg model =
                             let
                                 ( local1, effects ) =
                                     LocalTable.begin (TableDriver.localConfig model1) model1.env.seed
+
+                                lcmd =
+                                    Cmd.map (msgs.table << TableDriver.Local) (LocalTable.effectsToCmd effects)
                             in
                             case Screen.step (Screen.Rematch (Screen.Local local1)) model1.screen of
                                 Just screen ->
-                                    TableDriver.applyLocal { model1 | screen = screen } Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
+                                    TableDriver.apply { model1 | screen = screen } Nothing (Screen.Local local1) lcmd
 
                                 Nothing ->
                                     ( model1, mapped )
@@ -244,15 +250,24 @@ handleOver msgs overMsg model =
                                 host0 =
                                     Over.hydrateHost hostResult
 
-                                ( host1, hcmd ) =
+                                ( host1, hcmd0 ) =
                                     HostLink.rematch (TableDriver.hostConfig model1) model1.env.settings model1.env.seed host0
+
+                                hcmd =
+                                    Cmd.map (msgs.table << TableDriver.Host) hcmd0
                             in
                             case Screen.step (Screen.Rematch (Screen.Host host1)) model1.screen of
                                 Just screen ->
-                                    TableDriver.applyHost { model1 | screen = screen } (Just host0) host1 hcmd msgs.host
+                                    TableDriver.apply { model1 | screen = screen }
+                                        (Just (Screen.Host host0))
+                                        (Screen.Host host1)
+                                        hcmd
 
                                 Nothing ->
-                                    TableDriver.applyHost model1 (Just host0) host1 hcmd msgs.host
+                                    TableDriver.apply model1
+                                        (Just (Screen.Host host0))
+                                        (Screen.Host host1)
+                                        hcmd
 
                         Over.Guest _ ->
                             ( model1, mapped )
@@ -294,7 +309,10 @@ handlePeer msgs value model =
                 ( host1, cmd ) =
                     HostLink.handlePeer (TableDriver.hostConfig model) model.env.settings value host0
             in
-            TableDriver.applyHost model (Just host0) host1 cmd msgs.host
+            TableDriver.apply model
+                (Just (Screen.Host host0))
+                (Screen.Host host1)
+                (Cmd.map (msgs.table << TableDriver.Host) cmd)
 
         Screen.AtTable (Screen.Guest guest0) ->
             applyGuestLink msgs
@@ -379,7 +397,7 @@ setSpeed speed model =
 
 setAuto : Bool -> Root -> Msgs msg -> ( Root, Cmd msg )
 setAuto auto model msgs =
-    TableDriver.setAuto auto model msgs.local msgs.host
+    TableDriver.setAuto auto model msgs.table
 
 
 quitToSetup : Root -> ( Root, Cmd msg )
@@ -401,7 +419,10 @@ guestRequestPause model msgs =
                     { guest0 | chrome = { chrome | menuOpen = False } }
 
                 ( m2, cmd ) =
-                    TableDriver.applyGuest model (Just guest0) guest1 Cmd.none msgs.guest
+                    TableDriver.apply model
+                        (Just (Screen.Guest guest0))
+                        (Screen.Guest guest1)
+                        Cmd.none
             in
             ( m2, Cmd.batch [ cmd, Ports.peerCmd (OnlineGuest.encodeEmitAct Protocol.Pause) ] )
 
@@ -415,7 +436,10 @@ hostHeartbeat posix model msgs =
         Screen.AtTable (Screen.Host host0) ->
             case HostLink.heartbeat (TableDriver.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
                 Just ( host1, cmd ) ->
-                    TableDriver.applyHost model (Just host0) host1 cmd msgs.host
+                    TableDriver.apply model
+                        (Just (Screen.Host host0))
+                        (Screen.Host host1)
+                        (Cmd.map (msgs.table << TableDriver.Host) cmd)
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -432,7 +456,10 @@ hostGoneCheck token model msgs =
                 GuestTable.Stay g1 gcmd extra ->
                     let
                         ( m2, cmd ) =
-                            TableDriver.applyGuest model (Just g0) g1 gcmd msgs.guest
+                            TableDriver.apply model
+                                (Just (Screen.Guest g0))
+                                (Screen.Guest g1)
+                                (Cmd.map (msgs.table << TableDriver.Guest) gcmd)
                     in
                     ( m2, Cmd.batch [ cmd, extra ] )
 
@@ -469,7 +496,7 @@ leaveOnline model msgs =
         leaveCmd =
             case OnlinePresence.leaveOp connection of
                 OnlinePresence.EmitClosedThenLeave ->
-                    Cmd.map msgs.host (HostLink.leaveCmds connection)
+                    Cmd.map (msgs.table << TableDriver.Host) (HostLink.leaveCmds connection)
 
                 OnlinePresence.EmitLeave ->
                     Ports.peerCmd OnlinePresence.encodeLeave
@@ -497,8 +524,15 @@ applyGuestLink msgs model out =
     case out of
         GuestTable.Stay guest1 gcmd extra ->
             let
+                prev =
+                    Screen.currentGuest model.screen
+                        |> Maybe.map Screen.Guest
+
                 ( m2, cmd ) =
-                    TableDriver.applyGuest model (Screen.currentGuest model.screen) guest1 gcmd msgs.guest
+                    TableDriver.apply model
+                        prev
+                        (Screen.Guest guest1)
+                        (Cmd.map (msgs.table << TableDriver.Guest) gcmd)
             in
             ( m2, Cmd.batch [ cmd, extra ] )
 

@@ -1,20 +1,16 @@
 module App.TableDriver exposing
-    ( applyGuest
-    , applyHost
-    , applyLocal
-    , driveGuest
-    , driveHost
-    , driveLocal
+    ( Msg(..)
+    , ViewWire
+    , apply
+    , drive
     , guestConfig
     , hostConfig
     , localConfig
     , setAuto
-    , viewGuest
-    , viewHost
-    , viewLocal
+    , view
     )
 
-{-| Sole Root↔Table adapter: drive/view table TEA, apply nested results, setAuto.
+{-| Sole Root↔Table adapter: one TablePlay-shaped drive/apply/view + setAuto.
 
 `*Config` stay public so HostLink/GuestLink/Route can cross the Table Config seam
 without TableDriver wrapping Out modules.
@@ -36,6 +32,23 @@ import Page.Table.Local as LocalTable
 import Ports
 import Settings exposing (Speed)
 import Ui.Motion as Motion
+
+
+type Msg
+    = Local LocalTable.Msg
+    | Host HostTable.Msg
+    | Guest GuestTable.Msg
+
+
+type alias ViewWire msg =
+    { toMsg : Msg -> msg
+    , setSpeed : Speed -> msg
+    , setAuto : Bool -> msg
+    , quitToSetup : msg
+    , leaveTable : msg
+    , guestRequestPause : msg
+    , motionMsg : Transition.AnimMsg -> msg
+    }
 
 
 localConfig : Root -> LocalTable.Config
@@ -75,96 +88,56 @@ seatIsAuto model i =
             model.env.settings.auto
 
 
-driveLocal : Root -> LocalTable.Msg -> (LocalTable.Msg -> msg) -> ( Root, Cmd msg )
-driveLocal model localMsg toMsg =
-    case Screen.query model.screen of
-        Screen.AtTable (Screen.Local local0) ->
+drive : Root -> Msg -> (Msg -> msg) -> ( Root, Cmd msg )
+drive model msg toMsg =
+    case ( Screen.query model.screen, msg ) of
+        ( Screen.AtTable (Screen.Local local0), Local localMsg ) ->
             let
                 ( local1, cmd ) =
                     LocalTable.update localMsg (localConfig model) local0
             in
-            applyLocal model (Just local0) local1 cmd toMsg
+            apply model (Just (Screen.Local local0)) (Screen.Local local1) (Cmd.map (toMsg << Local) cmd)
 
-        _ ->
-            ( model, Cmd.none )
-
-
-driveHost : Root -> HostTable.Msg -> (HostTable.Msg -> msg) -> ( Root, Cmd msg )
-driveHost model hostMsg toMsg =
-    case Screen.query model.screen of
-        Screen.AtTable (Screen.Host host0) ->
+        ( Screen.AtTable (Screen.Host host0), Host hostMsg ) ->
             let
                 ( host1, cmd ) =
                     HostTable.update hostMsg (hostConfig model) host0
             in
-            applyHost model (Just host0) host1 cmd toMsg
+            apply model (Just (Screen.Host host0)) (Screen.Host host1) (Cmd.map (toMsg << Host) cmd)
 
-        _ ->
-            ( model, Cmd.none )
-
-
-driveGuest : Root -> GuestTable.Msg -> (GuestTable.Msg -> msg) -> ( Root, Cmd msg )
-driveGuest model guestMsg toMsg =
-    case Screen.query model.screen of
-        Screen.AtTable (Screen.Guest guest0) ->
+        ( Screen.AtTable (Screen.Guest guest0), Guest guestMsg ) ->
             let
                 ( guest1, cmd ) =
                     GuestTable.update guestMsg (guestConfig model) guest0
             in
-            applyGuest model (Just guest0) guest1 cmd toMsg
+            apply model (Just (Screen.Guest guest0)) (Screen.Guest guest1) (Cmd.map (toMsg << Guest) cmd)
 
         _ ->
             ( model, Cmd.none )
 
 
-applyLocal : Root -> Maybe LocalTable.Model -> LocalTable.Model -> Cmd LocalTable.Msg -> (LocalTable.Msg -> msg) -> ( Root, Cmd msg )
-applyLocal model prev local1 cmd toMsg =
+apply : Root -> Maybe Screen.TablePlay -> Screen.TablePlay -> Cmd msg -> ( Root, Cmd msg )
+apply model prev play cmd =
     let
         env =
-            Env.bumpFrames
-                (pacingFrame prev)
-                (matchFrame local1.pacing)
-                model.env
+            Env.bumpFrames (playFrame prev) (playFrame (Just play)) model.env
+
+        env1 =
+            case play of
+                Screen.Local local1 ->
+                    { env | seed = local1.seed }
+
+                Screen.Host host1 ->
+                    { env | seed = host1.seed }
+
+                Screen.Guest _ ->
+                    env
     in
     ( { model
-        | screen = Screen.withTable (Screen.Local local1) model.screen
-        , env = { env | seed = local1.seed }
+        | screen = Screen.withTable play model.screen
+        , env = env1
       }
-    , Cmd.map toMsg cmd
-    )
-
-
-applyHost : Root -> Maybe HostTable.Model -> HostTable.Model -> Cmd HostTable.Msg -> (HostTable.Msg -> msg) -> ( Root, Cmd msg )
-applyHost model prev host1 cmd toMsg =
-    let
-        env =
-            Env.bumpFrames
-                (pacingFrame prev)
-                (matchFrame host1.pacing)
-                model.env
-    in
-    ( { model
-        | screen = Screen.withTable (Screen.Host host1) model.screen
-        , env = { env | seed = host1.seed }
-      }
-    , Cmd.map toMsg cmd
-    )
-
-
-applyGuest : Root -> Maybe GuestTable.Model -> GuestTable.Model -> Cmd GuestTable.Msg -> (GuestTable.Msg -> msg) -> ( Root, Cmd msg )
-applyGuest model prev guest1 cmd toMsg =
-    let
-        env =
-            Env.bumpFrames
-                (guestFrame prev)
-                (guestFrame (Just guest1))
-                model.env
-    in
-    ( { model
-        | screen = Screen.withTable (Screen.Guest guest1) model.screen
-        , env = env
-      }
-    , Cmd.map toMsg cmd
+    , cmd
     )
 
 
@@ -177,29 +150,16 @@ emptyFrame =
     }
 
 
-pacingFrame : Maybe { a | pacing : { b | match : Match.Match, fxOverlay : Overlay.Overlay, menuOpen : Bool } } -> Motion.Frame
-pacingFrame prev =
-    case prev of
-        Just m ->
-            matchFrame m.pacing
+playFrame : Maybe Screen.TablePlay -> Motion.Frame
+playFrame maybePlay =
+    case maybePlay of
+        Just (Screen.Local local) ->
+            matchFrame local.pacing
 
-        Nothing ->
-            emptyFrame
+        Just (Screen.Host host) ->
+            matchFrame host.pacing
 
-
-matchFrame : { a | match : Match.Match, fxOverlay : Overlay.Overlay, menuOpen : Bool } -> Motion.Frame
-matchFrame p =
-    { overlay = p.fxOverlay
-    , menuOpen = p.menuOpen
-    , prompting = Match.prompt p.match /= Nothing
-    , finished = Match.isOver p.match
-    }
-
-
-guestFrame : Maybe GuestTable.Model -> Motion.Frame
-guestFrame maybeGuest =
-    case maybeGuest of
-        Just g ->
+        Just (Screen.Guest g) ->
             { overlay = g.chrome.fxOverlay
             , menuOpen = g.chrome.menuOpen
             , prompting = False
@@ -216,84 +176,62 @@ guestFrame maybeGuest =
             emptyFrame
 
 
-viewLocal :
-    Root
-    -> (LocalTable.Msg -> msg)
-    -> (Speed -> msg)
-    -> (Bool -> msg)
-    -> msg
-    -> (Transition.AnimMsg -> msg)
-    -> LocalTable.Model
-    -> Html msg
-viewLocal model toMsg setSpeed setAutoMsg quitToSetup motionMsg localModel =
-    LocalTable.view
-        { toMsg = toMsg
-        , setSpeed = setSpeed
-        , setAuto = setAutoMsg
-        , quitToSetup = quitToSetup
-        , motionMsg = motionMsg
-        , settings = model.env.settings
-        , motion = model.env.motion
-        , reducedMotion = model.env.reducedMotion
-        , autoForSeat = \i -> seatIsAuto model i
-        }
-        localModel
+matchFrame : { a | match : Match.Match, fxOverlay : Overlay.Overlay, menuOpen : Bool } -> Motion.Frame
+matchFrame p =
+    { overlay = p.fxOverlay
+    , menuOpen = p.menuOpen
+    , prompting = Match.prompt p.match /= Nothing
+    , finished = Match.isOver p.match
+    }
 
 
-viewHost :
-    Root
-    -> (HostTable.Msg -> msg)
-    -> (Speed -> msg)
-    -> (Bool -> msg)
-    -> msg
-    -> (Transition.AnimMsg -> msg)
-    -> HostTable.Model
-    -> Html msg
-viewHost model toMsg setSpeed setAutoMsg leaveTable motionMsg hostModel =
-    HostTable.view
-        { toMsg = toMsg
-        , setSpeed = setSpeed
-        , setAuto = setAutoMsg
-        , leaveTable = leaveTable
-        , motionMsg = motionMsg
-        , settings = model.env.settings
-        , motion = model.env.motion
-        , reducedMotion = model.env.reducedMotion
-        , autoForSeat = \i -> seatIsAuto model i
-        }
-        hostModel
+view : Root -> ViewWire msg -> Screen.TablePlay -> Html msg
+view model wire play =
+    case play of
+        Screen.Local localModel ->
+            LocalTable.view
+                { toMsg = wire.toMsg << Local
+                , setSpeed = wire.setSpeed
+                , setAuto = wire.setAuto
+                , quitToSetup = wire.quitToSetup
+                , motionMsg = wire.motionMsg
+                , settings = model.env.settings
+                , motion = model.env.motion
+                , reducedMotion = model.env.reducedMotion
+                , autoForSeat = \i -> seatIsAuto model i
+                }
+                localModel
+
+        Screen.Host hostModel ->
+            HostTable.view
+                { toMsg = wire.toMsg << Host
+                , setSpeed = wire.setSpeed
+                , setAuto = wire.setAuto
+                , leaveTable = wire.leaveTable
+                , motionMsg = wire.motionMsg
+                , settings = model.env.settings
+                , motion = model.env.motion
+                , reducedMotion = model.env.reducedMotion
+                , autoForSeat = \i -> seatIsAuto model i
+                }
+                hostModel
+
+        Screen.Guest guestModel ->
+            GuestTable.view
+                { toMsg = wire.toMsg << Guest
+                , setAuto = wire.setAuto
+                , leaveTable = wire.leaveTable
+                , guestRequestPause = wire.guestRequestPause
+                , motionMsg = wire.motionMsg
+                , settings = model.env.settings
+                , motion = model.env.motion
+                , reducedMotion = model.env.reducedMotion
+                }
+                guestModel
 
 
-viewGuest :
-    Root
-    -> (GuestTable.Msg -> msg)
-    -> (Bool -> msg)
-    -> msg
-    -> msg
-    -> (Transition.AnimMsg -> msg)
-    -> GuestTable.Model
-    -> Html msg
-viewGuest model toMsg setAutoMsg leaveTable guestRequestPause motionMsg guestModel =
-    GuestTable.view
-        { toMsg = toMsg
-        , setAuto = setAutoMsg
-        , leaveTable = leaveTable
-        , guestRequestPause = guestRequestPause
-        , motionMsg = motionMsg
-        , settings = model.env.settings
-        , motion = model.env.motion
-        , reducedMotion = model.env.reducedMotion
-        }
-        guestModel
-
-
-setAuto :
-    Bool
-    -> Root
-    -> (LocalTable.Msg -> msg)
-    -> (HostTable.Msg -> msg)
-    -> ( Root, Cmd msg )
-setAuto auto model toLocal toHost =
+setAuto : Bool -> Root -> (Msg -> msg) -> ( Root, Cmd msg )
+setAuto auto model toMsg =
     let
         env =
             model.env
@@ -321,97 +259,25 @@ setAuto auto model toLocal toHost =
 
                 _ ->
                     Cmd.none
-
-        withHost =
-            setHostSeatAuto auto model1
     in
-    case Screen.query withHost.screen of
-        Screen.AtTable (Screen.Local local0) ->
+    case Screen.query model1.screen of
+        Screen.AtTable (Screen.Local _) ->
             if auto then
                 let
-                    ( local1, cmd ) =
-                        LocalTable.update LocalTable.AutoKick (localConfig withHost) local0
-
                     ( m2, lcmd ) =
-                        applyLocal withHost (Just local0) local1 cmd toLocal
+                        drive model1 (Local LocalTable.AutoKick) toMsg
                 in
                 ( m2, Cmd.batch [ save, guestAct, lcmd ] )
 
             else
-                ( withHost, Cmd.batch [ save, guestAct ] )
+                ( model1, Cmd.batch [ save, guestAct ] )
 
-        Screen.AtTable (Screen.Host h0) ->
-            if auto then
-                case HostTable.step HostTable.AutoKick (hostConfig withHost) h0 of
-                    ( _, [] ) ->
-                        let
-                            ( h1, bcmd ) =
-                                HostTable.effectsToCmd (hostConfig withHost) h0 [ HostTable.Broadcast ]
-
-                            ( m2, acmd ) =
-                                applyHost withHost (Just h0) h1 bcmd toHost
-                        in
-                        ( m2, Cmd.batch [ save, guestAct, acmd ] )
-
-                    ( h1, effects ) ->
-                        let
-                            ( h2, ecmd ) =
-                                HostTable.effectsToCmd (hostConfig withHost) h1 effects
-
-                            ( m2, acmd ) =
-                                applyHost withHost (Just h0) h2 ecmd toHost
-                        in
-                        ( m2, Cmd.batch [ save, guestAct, acmd ] )
-
-            else
-                let
-                    ( h1, bcmd ) =
-                        HostTable.effectsToCmd (hostConfig withHost) h0 [ HostTable.Broadcast ]
-
-                    ( m2, acmd ) =
-                        applyHost withHost (Just h0) h1 bcmd toHost
-                in
-                ( m2, Cmd.batch [ save, guestAct, acmd ] )
-
-        _ ->
-            ( withHost, Cmd.batch [ save, guestAct ] )
-
-
-setHostSeatAuto : Bool -> Root -> Root
-setHostSeatAuto on model =
-    case Screen.query model.screen of
-        Screen.AtTable (Screen.Host h) ->
+        Screen.AtTable (Screen.Host _) ->
             let
-                me =
-                    Conn.peers h.presence.connection
-                        |> List.filter .sameTab
-                        |> List.head
-                        |> Maybe.map .peer
-
-                bindings1 =
-                    List.map
-                        (\b ->
-                            case me of
-                                Just pid ->
-                                    if b.peer == Just pid then
-                                        { b | auto = on }
-
-                                    else
-                                        b
-
-                                Nothing ->
-                                    b
-                        )
-                        h.host.bindings
-
-                host1 =
-                    let
-                        hs =
-                            h.host
-                    in
-                    { hs | bindings = bindings1 }
+                ( m2, hcmd ) =
+                    drive model1 (Host (HostTable.SetMyAuto auto)) toMsg
             in
-            { model | screen = Screen.withTable (Screen.Host { h | host = host1 }) model.screen }
+            ( m2, Cmd.batch [ save, guestAct, hcmd ] )
 
         _ ->
-            model
+            ( model1, Cmd.batch [ save, guestAct ] )

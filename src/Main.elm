@@ -48,9 +48,7 @@ type alias Model =
 type Msg
     = SetupMsg Setup.Msg
     | LobbyMsg Lobby.Msg
-    | LocalMsg LocalTable.Msg
-    | HostMsg HostTable.Msg
-    | GuestMsg GuestTable.Msg
+    | TableMsg TableDriver.Msg
     | OverMsg Over.Msg
     | SettingsLoaded Decode.Value
     | GotSeed Time.Posix
@@ -69,9 +67,7 @@ msgs : Route.Msgs Msg
 msgs =
     { setup = SetupMsg
     , lobby = LobbyMsg
-    , local = LocalMsg
-    , host = HostMsg
-    , guest = GuestMsg
+    , table = TableMsg
     , over = OverMsg
     , hostGoneCheck = HostGoneCheck
     }
@@ -98,15 +94,9 @@ update msg model =
         LobbyMsg lobbyMsg ->
             Route.handleLobby msgs lobbyMsg model
 
-        LocalMsg localMsg ->
-            -- drive* only runs AtTable; Over projections are not table TEA.
-            TableDriver.driveLocal model localMsg LocalMsg
-
-        HostMsg hostMsg ->
-            TableDriver.driveHost model hostMsg HostMsg
-
-        GuestMsg guestMsg ->
-            TableDriver.driveGuest model guestMsg GuestMsg
+        TableMsg tableMsg ->
+            -- drive only runs AtTable; Over projections are not table TEA.
+            TableDriver.drive model tableMsg TableMsg
 
         OverMsg overMsg ->
             Route.handleOver msgs overMsg model
@@ -155,16 +145,16 @@ subscriptions model =
                 Sub.map LobbyMsg (Lobby.subscriptions lobby)
 
             Screen.AtTable (Screen.Local localModel) ->
-                Sub.map LocalMsg (LocalTable.subscriptions localModel)
+                Sub.map (TableMsg << TableDriver.Local) (LocalTable.subscriptions localModel)
 
             Screen.AtTable (Screen.Host hostModel) ->
                 Sub.batch
-                    [ Sub.map HostMsg (HostTable.subscriptions hostModel)
+                    [ Sub.map (TableMsg << TableDriver.Host) (HostTable.subscriptions hostModel)
                     , Time.every 1000 HostHeartbeat
                     ]
 
             Screen.AtTable (Screen.Guest guestModel) ->
-                Sub.map GuestMsg (GuestTable.subscriptions guestModel)
+                Sub.map (TableMsg << TableDriver.Guest) (GuestTable.subscriptions guestModel)
 
             _ ->
                 Sub.none
@@ -180,14 +170,17 @@ view model =
         Screen.AtLobby lobby ->
             Lobby.view LobbyMsg lobby
 
-        Screen.AtTable (Screen.Guest guestModel) ->
-            TableDriver.viewGuest model GuestMsg SetAuto LeaveTable GuestRequestPause MotionMsg guestModel
-
-        Screen.AtTable (Screen.Local localModel) ->
-            TableDriver.viewLocal model LocalMsg SetSpeed SetAuto QuitToSetup MotionMsg localModel
-
-        Screen.AtTable (Screen.Host hostModel) ->
-            TableDriver.viewHost model HostMsg SetSpeed SetAuto LeaveTable MotionMsg hostModel
+        Screen.AtTable play ->
+            TableDriver.view model
+                { toMsg = TableMsg
+                , setSpeed = SetSpeed
+                , setAuto = SetAuto
+                , quitToSetup = QuitToSetup
+                , leaveTable = LeaveTable
+                , guestRequestPause = GuestRequestPause
+                , motionMsg = MotionMsg
+                }
+                play
 
         Screen.AtOver overModel ->
             Over.view

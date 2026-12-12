@@ -92,6 +92,7 @@ type Msg
     | Resume Bool
     | ClearFx Int
     | AutoKick
+    | SetMyAuto Bool
     | Pause { pauseSeat : Int }
     | Commit Match Bool
     | PauseMenu { pauseSeat : Int }
@@ -259,6 +260,25 @@ step msg cfg model =
 
         AutoKick ->
             applyPlay Play.AutoKick cfg model
+
+        SetMyAuto on ->
+            let
+                model1 =
+                    setSameTabAuto on model
+
+                cfg1 =
+                    { cfg | autoForSeat = bindingAuto model1.host.bindings }
+            in
+            if on then
+                case step AutoKick cfg1 model1 of
+                    ( _, [] ) ->
+                        ( model1, [ Broadcast ] )
+
+                    ( m2, effects ) ->
+                        ( m2, effects )
+
+            else
+                ( model1, [ Broadcast ] )
 
         Pause { pauseSeat } ->
             pauseNow pauseSeat model
@@ -527,6 +547,43 @@ mapPacing f model =
 mapHost : (Host.HostState -> Host.HostState) -> Model -> Model
 mapHost f model =
     { model | host = f model.host }
+
+
+setSameTabAuto : Bool -> Model -> Model
+setSameTabAuto on model =
+    let
+        me =
+            Conn.peers model.presence.connection
+                |> List.filter .sameTab
+                |> List.head
+                |> Maybe.map .peer
+
+        bindings1 =
+            List.map
+                (\b ->
+                    case me of
+                        Just pid ->
+                            if b.peer == Just pid then
+                                { b | auto = on }
+
+                            else
+                                b
+
+                        Nothing ->
+                            b
+                )
+                model.host.bindings
+    in
+    mapHost (\h -> { h | bindings = bindings1 }) model
+
+
+bindingAuto : List Host.Binding -> Int -> Bool
+bindingAuto bindings i =
+    bindings
+        |> List.drop i
+        |> List.head
+        |> Maybe.map .auto
+        |> Maybe.withDefault False
 
 
 

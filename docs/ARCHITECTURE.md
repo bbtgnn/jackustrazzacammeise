@@ -30,7 +30,7 @@ Hard forbids (also what the review rule checks): `Page` must not import `App`; `
 |---------|-----------|
 | Outer screen FSM | `App.Screen` |
 | Screen transitions | `App.Route` |
-| Root↔Table adapter | `App.TableDriver` |
+| Root↔Table (TablePlay seam) | `App.TableDriver` |
 | Host / Guest online I/O | `App.HostLink`, `App.GuestLink` |
 | Setup / Lobby / Over | `Page.Setup`, `Page.Lobby`, `Page.Over` |
 | Local / Host / Guest table TEA | `Page.Table.Local`, `.Host`, `.Guest` |
@@ -56,7 +56,7 @@ Hard forbids (also what the review rule checks): `Page` must not import `App`; `
 
 - **Screen** (`App.Screen`): phantom-tagged outer lifecycle — Setup ⇄ Lobby → Table → Over (quit back to Setup).
 - **Route** (`App.Route`): handlers for those transitions (not URL routing).
-- **TableDriver** (`App.TableDriver`): sole Root↔Table drive/view adapter for Local / Host / Guest table TEA.
+- **TableDriver** (`App.TableDriver`): sole Root↔Table adapter — one TablePlay-shaped `drive`/`apply`/`view` + `setAuto`.
 - **HostLink** / **GuestLink**: host- and guest-side online wiring kept out of page modules.
 
 ## 5. Match data flow: Action → Match → Snapshot → Guest
