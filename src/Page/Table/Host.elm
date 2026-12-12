@@ -36,6 +36,7 @@ import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Role(..))
 import Online.Host as Host
 import Online.Protocol as Protocol
+import Online.Session as OnlineSession
 import Page.Table.Felt as Felt
 import Page.Table.Pacing as Pacing
 import Ports
@@ -45,14 +46,7 @@ import Time
 
 
 type alias Session =
-    { connection : Connection
-    , onlineCode : String
-    , onlineStatus : String
-    , hostRetries : Int
-    , remoteHostId : Maybe String
-    , hostGoneArmed : Bool
-    , hostGoneCheck : Int
-    }
+    OnlineSession.Model
 
 
 type alias Model =
@@ -147,14 +141,7 @@ type Effect
 
 idleSession : Session
 idleSession =
-    { connection = Conn.idle
-    , onlineCode = ""
-    , onlineStatus = ""
-    , hostRetries = 0
-    , remoteHostId = Nothing
-    , hostGoneArmed = False
-    , hostGoneCheck = 0
-    }
+    OnlineSession.idle
 
 
 emptyModel : Model

@@ -6,7 +6,7 @@ module Online.GuestOut exposing
     )
 
 {-| Guest online I/O: apply host `st`, peers/host-gone watch, lobby restore.
-Route crosses `Out` only for the guest role.
+Route crosses `Out` only for the guest role. Presence policy lives in `Online.Session`.
 -}
 
 import Json.Decode as Decode
@@ -14,9 +14,9 @@ import Local.Settings as Settings exposing (Settings)
 import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.Guest as Guest
 import Online.Host as Host
+import Online.Session as OnlineSession
 import Page.Lobby as Lobby
 import Page.Table.Guest as GuestTable
-import Process
 import Task
 import Time
 
@@ -67,7 +67,7 @@ handlePeer cfg settings seed hostGoneMsg value guest0 =
             handleSt cfg settings seed value guest0
 
         Ok "peers" ->
-            handlePeersWire settings seed hostGoneMsg value guest0
+            handlePeersWire hostGoneMsg value guest0
 
         Ok "act" ->
             stay guest0 Cmd.none
@@ -83,7 +83,7 @@ handlePeer cfg settings seed hostGoneMsg value guest0 =
                             ToLobby
                                 (let
                                     l =
-                                        closedLobby settings seed guest0 (joinFailStatus err)
+                                        closedLobby settings seed guest0 (OnlineSession.joinFailStatus err)
                                  in
                                  { l | connection = Conn.idle, hostRetries = 0 }
                                 )
@@ -208,8 +208,8 @@ handleSt cfg settings seed value guest0 =
                         stay guest2 (GuestTable.effectsToCmd effects)
 
 
-handlePeersWire : Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> Out msg
-handlePeersWire _ _ hostGoneMsg value guest0 =
+handlePeersWire : (Int -> msg) -> Decode.Value -> GuestTable.Model -> Out msg
+handlePeersWire hostGoneMsg value guest0 =
     case Decode.decodeValue Host.decodePeersDelta value of
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
@@ -255,73 +255,29 @@ handlePeersWire _ _ hostGoneMsg value guest0 =
 
 syncWatch : (Int -> msg) -> GuestTable.Model -> List Conn.PeerInfo -> Out msg
 syncWatch hostGoneMsg guest0 peers =
-    if Conn.role guest0.connection /= Just Guest then
-        stay guest0 Cmd.none
-
-    else if Conn.hostPresent peers then
-        let
-            hid =
-                peers
-                    |> List.filter (\p -> p.role == Just "host" && not p.sameTab)
-                    |> List.head
-                    |> Maybe.map .peer
-        in
-        stay
-            (GuestTable.withSession
-                { connection = guest0.connection
-                , onlineCode = guest0.onlineCode
-                , onlineStatus = guest0.onlineStatus
-                , hostRetries = guest0.hostRetries
-                , remoteHostId = hid
-                , hostGoneArmed = False
-                , hostGoneCheck = guest0.hostGoneCheck + 1
-                }
-                guest0
-            )
-            Cmd.none
-
-    else if guest0.remoteHostId /= Nothing && not guest0.hostGoneArmed then
-        let
-            token =
-                guest0.hostGoneCheck + 1
-        in
-        Stay
-            (GuestTable.withSession
-                { connection = guest0.connection
-                , onlineCode = guest0.onlineCode
-                , onlineStatus = guest0.onlineStatus
-                , hostRetries = guest0.hostRetries
-                , remoteHostId = guest0.remoteHostId
-                , hostGoneArmed = True
-                , hostGoneCheck = token
-                }
-                guest0
-            )
-            Cmd.none
-            (Process.sleep 5000 |> Task.perform (\_ -> hostGoneMsg token))
-
-    else
-        stay guest0 Cmd.none
+    let
+        ( session1, rootCmd ) =
+            OnlineSession.armGone hostGoneMsg (GuestTable.sessionOf guest0) peers
+    in
+    Stay (GuestTable.withSession session1 guest0) Cmd.none rootCmd
 
 
 checkHostGone : Settings -> Int -> Int -> GuestTable.Model -> Out msg
 checkHostGone settings seed token guest0 =
-    if token /= guest0.hostGoneCheck || not guest0.hostGoneArmed then
-        stay guest0 Cmd.none
+    case OnlineSession.checkGone token (GuestTable.sessionOf guest0) of
+        OnlineSession.Ignore ->
+            stay guest0 Cmd.none
 
-    else if Conn.hostPresent (Conn.peers guest0.connection) then
-        stay { guest0 | hostGoneArmed = False } Cmd.none
+        OnlineSession.Disarm session1 ->
+            stay (GuestTable.withSession session1 guest0) Cmd.none
 
-    else
-        ToLobby
-            (closedLobby settings
-                seed
-                { guest0
-                    | hostGoneArmed = False
-                    , remoteHostId = Nothing
-                }
-                "Il banco ha lasciato la partita."
-            )
+        OnlineSession.Confirmed session1 ->
+            ToLobby
+                (closedLobby settings
+                    seed
+                    (GuestTable.withSession session1 guest0)
+                    "Il banco ha lasciato la partita."
+                )
 
 
 
@@ -332,43 +288,17 @@ closedLobby : Settings -> Int -> GuestTable.Model -> String -> Lobby.Model
 closedLobby settings seed guestModel status =
     let
         wire =
-            sessionFromGuest guestModel
+            OnlineSession.clearWatch (OnlineSession.stepClosed (sessionFromGuest guestModel))
 
         lobby0 =
             Lobby.init { oname = settings.oname, seed = seed }
-
-        conn =
-            case Conn.step HostDeparted wire.connection of
-                Just gone ->
-                    gone
-
-                Nothing ->
-                    case Conn.step SnapshotClosed wire.connection of
-                        Just gone ->
-                            gone
-
-                        Nothing ->
-                            wire.connection
     in
     { lobby0
-        | connection = conn
+        | connection = wire.connection
         , onlineStatus = status
         , onlineCode = wire.onlineCode
-        , hostGoneCheck = wire.hostGoneCheck + 1
-        , remoteHostId = Nothing
-        , hostGoneArmed = False
+        , hostGoneCheck = wire.hostGoneCheck
+        , remoteHostId = wire.remoteHostId
+        , hostGoneArmed = wire.hostGoneArmed
         , guest = Guest.init
     }
-
-
-joinFailStatus : String -> String
-joinFailStatus err =
-    case err of
-        "nohost" ->
-            "Nessun tavolo aperto con questo codice. Controlla il codice e che il banco abbia la pagina aperta."
-
-        "taken" ->
-            "Codice già in uso, riprova."
-
-        _ ->
-            "Non riesco a collegarmi. Controlla la connessione e riprova; se sei su rete mobile, prova col Wi-Fi."

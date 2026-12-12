@@ -19,8 +19,8 @@ import Json.Decode as Decode
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
 import Online.Guest as Guest
 import Online.Host as Host
+import Online.Session as OnlineSession
 import Ports
-import Process
 import Task
 import Time
 
@@ -186,18 +186,15 @@ update msg model =
             ( model, Ports.peerCmd Conn.encodeLeave, Stay )
 
         HostGoneCheck token ->
-            if token /= model.hostGoneCheck || not model.hostGoneArmed then
-                ( model, Cmd.none, Stay )
+            case OnlineSession.checkGone token (sessionOf model) of
+                OnlineSession.Ignore ->
+                    ( model, Cmd.none, Stay )
 
-            else if Conn.hostPresent (Conn.peers model.connection) then
-                ( { model | hostGoneArmed = False }, Cmd.none, Stay )
+                OnlineSession.Disarm session1 ->
+                    ( applySession session1 model, Cmd.none, Stay )
 
-            else
-                tableClosed "Il banco ha lasciato la partita."
-                    { model
-                        | hostGoneArmed = False
-                        , remoteHostId = Nothing
-                    }
+                OnlineSession.Confirmed session1 ->
+                    tableClosed "Il banco ha lasciato la partita." (applySession session1 model)
 
 
 
@@ -213,7 +210,7 @@ beginOnline role model =
         ( code, seed1 ) =
             case role of
                 Host ->
-                    randomCode model.seed
+                    OnlineSession.randomCode model.seed
 
                 Guest ->
                     ( model.onlineCode, model.seed )
@@ -411,159 +408,71 @@ handlePeersWire value model =
 
 syncHostWatch : Model -> List Conn.PeerInfo -> ( Model, Cmd Msg, Intent )
 syncHostWatch model peers =
-    if Conn.role model.connection /= Just Guest then
-        ( model, Cmd.none, Stay )
-
-    else if Conn.hostPresent peers then
-        let
-            hid =
-                peers
-                    |> List.filter (\p -> p.role == Just "host" && not p.sameTab)
-                    |> List.head
-                    |> Maybe.map .peer
-        in
-        ( { model
-            | remoteHostId = hid
-            , hostGoneArmed = False
-            , hostGoneCheck = model.hostGoneCheck + 1
-          }
-        , Cmd.none
-        , Stay
-        )
-
-    else if model.remoteHostId /= Nothing && not model.hostGoneArmed then
-        let
-            token =
-                model.hostGoneCheck + 1
-        in
-        ( { model | hostGoneArmed = True, hostGoneCheck = token }
-        , Process.sleep 5000 |> Task.perform (\_ -> HostGoneCheck token)
-        , Stay
-        )
-
-    else
-        ( model, Cmd.none, Stay )
+    let
+        ( session1, cmd ) =
+            OnlineSession.armGone HostGoneCheck (sessionOf model) peers
+    in
+    ( applySession session1 model, cmd, Stay )
 
 
 tableClosed : String -> Model -> ( Model, Cmd Msg, Intent )
 tableClosed status model =
     let
-        clearWatch m =
-            { m
-                | remoteHostId = Nothing
-                , hostGoneArmed = False
-                , hostGoneCheck = m.hostGoneCheck + 1
-            }
+        session1 =
+            let
+                closed =
+                    OnlineSession.clearWatch (OnlineSession.stepClosed (sessionOf model))
+            in
+            { closed | onlineStatus = status }
     in
-    case Conn.step HostDeparted model.connection of
-        Just gone ->
-            ( clearWatch
-                { model
-                    | connection = gone
-                    , onlineStatus = status
-                    , guest = Guest.init
-                }
-            , Cmd.none
-            , Stay
-            )
-
-        Nothing ->
-            case Conn.step SnapshotClosed model.connection of
-                Just gone ->
-                    ( clearWatch
-                        { model
-                            | connection = gone
-                            , onlineStatus = status
-                            , guest = Guest.init
-                        }
-                    , Cmd.none
-                    , Stay
-                    )
-
-                Nothing ->
-                    ( clearWatch
-                        { model
-                            | onlineStatus = status
-                            , guest = Guest.init
-                        }
-                    , Cmd.none
-                    , Stay
-                    )
-
-
-handleJoinFailed : String -> Model -> ( Model, Cmd Msg, Intent )
-handleJoinFailed err model =
-    case ( Conn.role model.connection, err ) of
-        ( Just Host, "taken" ) ->
-            if model.hostRetries < 3 then
-                let
-                    ( code, seed1 ) =
-                        randomCode model.seed
-
-                    name =
-                        Conn.trimDisplayName model.oname
-
-                    next =
-                        { model
-                            | seed = seed1
-                            , onlineCode = code
-                            , hostRetries = model.hostRetries + 1
-                            , onlineStatus = "Mi collego al tavolo…"
-                            , connection =
-                                Conn.step (StartJoin Host code name) Conn.idle
-                                    |> Maybe.withDefault model.connection
-                        }
-                in
-                ( next, Ports.peerCmd (Conn.encodeJoin Host code name), Stay )
-
-            else
-                resetJoin model "Non riesco a creare il tavolo, riprova tra poco."
-
-        ( _, "nohost" ) ->
-            resetJoin model "Nessun tavolo aperto con questo codice. Controlla il codice e che il banco abbia la pagina aperta."
-
-        ( _, "taken" ) ->
-            resetJoin model "Codice già in uso, riprova."
-
-        _ ->
-            resetJoin model "Non riesco a collegarmi. Controlla la connessione e riprova; se sei su rete mobile, prova col Wi-Fi."
-
-
-resetJoin : Model -> String -> ( Model, Cmd Msg, Intent )
-resetJoin model status =
-    ( { model
-        | connection = Conn.idle
-        , onlineStatus = status
-        , hostRetries = 0
-      }
+    ( applySession session1 { model | guest = Guest.init }
     , Cmd.none
     , Stay
     )
 
 
-codeAlphabet : String
-codeAlphabet =
-    "abcdefghjkmnpqrstuvwxyz23456789"
+handleJoinFailed : String -> Model -> ( Model, Cmd Msg, Intent )
+handleJoinFailed err model =
+    case
+        OnlineSession.joinRetry (Conn.role model.connection)
+            err
+            (Conn.trimDisplayName model.oname)
+            model.seed
+            (sessionOf model)
+    of
+        OnlineSession.Retry { session, seed, code, name } ->
+            ( applySession session { model | seed = seed }
+            , Ports.peerCmd (Conn.encodeJoin Host code name)
+            , Stay
+            )
+
+        OnlineSession.Fail session _ ->
+            ( applySession session model, Cmd.none, Stay )
 
 
-randomCode : Int -> ( String, Int )
-randomCode seed0 =
-    let
-        step : Int -> ( String, Int ) -> ( String, Int )
-        step _ ( acc, seed ) =
-            let
-                n =
-                    String.length codeAlphabet
+sessionOf : Model -> OnlineSession.Model
+sessionOf model =
+    { connection = model.connection
+    , onlineCode = model.onlineCode
+    , onlineStatus = model.onlineStatus
+    , hostRetries = model.hostRetries
+    , remoteHostId = model.remoteHostId
+    , hostGoneArmed = model.hostGoneArmed
+    , hostGoneCheck = model.hostGoneCheck
+    }
 
-                i =
-                    modBy n (abs seed)
 
-                next =
-                    seed * 1103515245 + 12345
-            in
-            ( acc ++ String.slice i (i + 1) codeAlphabet, next )
-    in
-    List.foldl step ( "", abs seed0 + 1 ) (List.range 1 4)
+applySession : OnlineSession.Model -> Model -> Model
+applySession s model =
+    { model
+        | connection = s.connection
+        , onlineCode = s.onlineCode
+        , onlineStatus = s.onlineStatus
+        , hostRetries = s.hostRetries
+        , remoteHostId = s.remoteHostId
+        , hostGoneArmed = s.hostGoneArmed
+        , hostGoneCheck = s.hostGoneCheck
+    }
 
 
 

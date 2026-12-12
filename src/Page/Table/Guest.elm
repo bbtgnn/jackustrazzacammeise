@@ -35,6 +35,7 @@ import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Role(..))
 import Online.Guest as Guest
 import Online.Protocol as Protocol
+import Online.Session as OnlineSession
 import Page.Table.Felt as Felt
 import Ports
 import Process
@@ -42,14 +43,7 @@ import Task
 
 
 type alias Session =
-    { connection : Connection
-    , onlineCode : String
-    , onlineStatus : String
-    , hostRetries : Int
-    , remoteHostId : Maybe String
-    , hostGoneArmed : Bool
-    , hostGoneCheck : Int
-    }
+    OnlineSession.Model
 
 
 type alias Model =
@@ -125,14 +119,7 @@ type ApplyOut
 
 idleSession : Session
 idleSession =
-    { connection = Conn.idle
-    , onlineCode = ""
-    , onlineStatus = ""
-    , hostRetries = 0
-    , remoteHostId = Nothing
-    , hostGoneArmed = False
-    , hostGoneCheck = 0
-    }
+    OnlineSession.idle
 
 
 emptyModel : Model
@@ -330,14 +317,16 @@ update msg cfg model =
             ( model, Ports.peerCmd (Guest.encodeEmitAct Protocol.Hi) )
 
         HostGoneCheck token ->
-            if token /= model.hostGoneCheck || not model.hostGoneArmed then
-                ( model, Cmd.none )
+            case OnlineSession.checkGone token (sessionOf model) of
+                OnlineSession.Ignore ->
+                    ( model, Cmd.none )
 
-            else if Conn.hostPresent (Conn.peers model.connection) then
-                ( { model | hostGoneArmed = False }, Cmd.none )
+                OnlineSession.Disarm session1 ->
+                    ( withSession session1 model, Cmd.none )
 
-            else
-                ( model, Cmd.none )
+                OnlineSession.Confirmed session1 ->
+                    -- Root HostGoneCheck → GuestOut owns ToLobby; page Msg is unused.
+                    ( withSession session1 model, Cmd.none )
 
         _ ->
             let

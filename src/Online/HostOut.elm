@@ -8,7 +8,7 @@ module Online.HostOut exposing
     )
 
 {-| Host-authoritative online I/O: begin/rematch/leave, peer acts, presence, heartbeat.
-Route crosses `Out` only for the host role.
+Route crosses `Out` only for the host role. Join-retry policy lives in `Online.Session`.
 -}
 
 import Domain.Match as Match
@@ -18,6 +18,7 @@ import Local.Settings as Settings exposing (Settings)
 import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.Host as Host
 import Online.Protocol as Protocol
+import Online.Session as OnlineSession
 import Page.Lobby as Lobby
 import Page.Table.Host as HostTable
 import Ports
@@ -482,61 +483,20 @@ applyPresence cfg left rejoining host0 =
 
 handleJoinFailed : Settings -> String -> HostTable.Model -> Out
 handleJoinFailed settings err host0 =
-    case ( Conn.role host0.connection, err ) of
-        ( Just Host, "taken" ) ->
-            if host0.hostRetries < 3 then
-                let
-                    ( code, seed1 ) =
-                        randomCode host0.seed
-
-                    name =
-                        displayName settings
-
-                    next =
-                        HostTable.withSession
-                            { connection =
-                                Conn.step (StartJoin Host code name) Conn.idle
-                                    |> Maybe.withDefault host0.connection
-                            , onlineCode = code
-                            , onlineStatus = "Mi collego al tavolo…"
-                            , hostRetries = host0.hostRetries + 1
-                            , remoteHostId = host0.remoteHostId
-                            , hostGoneArmed = host0.hostGoneArmed
-                            , hostGoneCheck = host0.hostGoneCheck
-                            }
-                            { host0 | seed = seed1 }
-                in
-                Stay next (Ports.peerCmd (Conn.encodeJoin Host code name))
-
-            else
-                Stay
-                    (HostTable.withSession
-                        { connection = Conn.idle
-                        , onlineCode = host0.onlineCode
-                        , onlineStatus = "Non riesco a creare il tavolo, riprova tra poco."
-                        , hostRetries = 0
-                        , remoteHostId = host0.remoteHostId
-                        , hostGoneArmed = host0.hostGoneArmed
-                        , hostGoneCheck = host0.hostGoneCheck
-                        }
-                        host0
-                    )
-                    Cmd.none
-
-        _ ->
+    case
+        OnlineSession.joinRetry (Conn.role host0.connection)
+            err
+            (displayName settings)
+            host0.seed
+            (HostTable.sessionOf host0)
+    of
+        OnlineSession.Retry { session, seed, code, name } ->
             Stay
-                (HostTable.withSession
-                    { connection = Conn.idle
-                    , onlineCode = host0.onlineCode
-                    , onlineStatus = joinFailStatus err
-                    , hostRetries = 0
-                    , remoteHostId = host0.remoteHostId
-                    , hostGoneArmed = host0.hostGoneArmed
-                    , hostGoneCheck = host0.hostGoneCheck
-                    }
-                    host0
-                )
-                Cmd.none
+                (HostTable.withSession session { host0 | seed = seed })
+                (Ports.peerCmd (Conn.encodeJoin Host code name))
+
+        OnlineSession.Fail session _ ->
+            Stay (HostTable.withSession session host0) Cmd.none
 
 
 
@@ -563,41 +523,3 @@ displayName settings =
 pushLog : String -> List String -> List String
 pushLog line log =
     List.take 30 (line :: log)
-
-
-joinFailStatus : String -> String
-joinFailStatus err =
-    case err of
-        "nohost" ->
-            "Nessun tavolo aperto con questo codice. Controlla il codice e che il banco abbia la pagina aperta."
-
-        "taken" ->
-            "Codice già in uso, riprova."
-
-        _ ->
-            "Non riesco a collegarmi. Controlla la connessione e riprova; se sei su rete mobile, prova col Wi-Fi."
-
-
-codeAlphabet : String
-codeAlphabet =
-    "abcdefghjkmnpqrstuvwxyz23456789"
-
-
-randomCode : Int -> ( String, Int )
-randomCode seed0 =
-    let
-        step : Int -> ( String, Int ) -> ( String, Int )
-        step _ ( acc, seed ) =
-            let
-                n =
-                    String.length codeAlphabet
-
-                i =
-                    modBy n (abs seed)
-
-                next =
-                    seed * 1103515245 + 12345
-            in
-            ( acc ++ String.slice i (i + 1) codeAlphabet, next )
-    in
-    List.foldl step ( "", abs seed0 + 1 ) (List.range 1 4)
