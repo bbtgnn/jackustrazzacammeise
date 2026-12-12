@@ -1,13 +1,16 @@
 JACK U'STRAZZE CAMMEISE - versione sito
 
-Come metterlo online (gratis):
-1. Estrai questo zip sul computer: ottieni la cartella "jack-ustrazze-cammeise-sito".
-2. Vai su https://app.netlify.com/drop
-3. Trascina la cartella nel riquadro. Dopo pochi secondi ti dà un link che finisce con .netlify.app
-4. Crea un account Netlify gratuito e "rivendica" il sito (Claim), altrimenti viene cancellato dopo un'ora.
-5. Manda il link agli amici. Per aggiornare il gioco, trascina la nuova cartella nella pagina del sito su Netlify (Deploys).
+Gioca online (GitHub Pages):
+https://bbtgnn.github.io/jackustrazzacammeise/
+
+Apri quel link sul telefono (o sul computer). Non serve installare niente.
+Per aggiornare il gioco basta che la build su GitHub Actions sia andata a buon fine
+dopo un push sul repository: il sito Pages si aggiorna da solo.
 
 Come si gioca online:
 - Chi crea il tavolo fa da banco e deve tenere la pagina aperta fino alla fine.
 - Gli altri scrivono il codice di 4 lettere e toccano Entra.
 - Serve internet. Se su rete mobile non si collega, provate col Wi-Fi.
+
+Riferimento legacy (oracle Match):
+- In questo repository: oracle/index.html (versione monolite di riferimento, non è l'ingresso Pages).
