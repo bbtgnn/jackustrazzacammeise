@@ -13,6 +13,7 @@ when inside the directory containing this file.
 
 import NoExposingEverything
 import NoImportingEverything
+import NoLayerViolation
 import NoUnused.CustomTypeConstructors
 import NoUnused.Dependencies
 import NoUnused.Exports
@@ -30,4 +31,5 @@ config =
     , NoUnused.Dependencies.rule
     , NoExposingEverything.rule
     , NoImportingEverything.rule []
+    , NoLayerViolation.rule
     ]

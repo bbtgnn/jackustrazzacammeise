@@ -8,20 +8,21 @@ Start here when you need “where does X live?”. Use [GLOSSARY.md](../GLOSSARY
 
 ## 2. Layer map (imports-down only)
 
-Each layer imports only layers below it (elm-review will enforce this later).
+Each layer imports only layers below it. Enforced by the custom `NoLayerViolation` elm-review rule (wired in `review/src/ReviewConfig.elm`).
 
 ```
 Main.elm                      entry; Browser.element only
     App/        wiring        Screen, Route, TableDriver, HostLink, GuestLink, Env
     Page/       screen TEA    Setup, Lobby, Over, Table/{Local,Host,Guest}, Table/Pacing, Table/Felt (+ Felt/*)
-    Ui/         view helpers  Dialog, Focus, Seg, Countdown, Motion, FxView
     Online/     network+roles Protocol, Connection, Presence, HostRules, GuestMirror, Snapshot, FxWire
-    Fx/  Copy   presentation  Fx (+ Fx/Timing, Media, Overlay) · Copy (Italian strings)
+    Fx/ Copy Ui presentation  Fx (+ Fx/Timing, Media, Overlay) · Copy · Ui/{Dialog,Focus,Seg,…}
     Domain/     pure rules    Match (+ Match/*), Card, Rng, Deal
     Settings.elm  Ports.elm   leaves (settings codec; JS port surface)
 ```
 
-Rule of thumb: if `Online/*` imports it, it lives at or below `Fx/`; if only table pages use it, it lives in `Page/Table/`.
+Rule of thumb: if `Online/*` imports it, it lives at or below `Fx/`/`Copy`/`Ui`; if only table pages use it, it lives in `Page/Table/`.
+
+Hard forbids (also what the review rule checks): `Page` must not import `App`; `Online` must not import `Page` or `App`; `Fx`/`Copy`/`Ui` must not import `Page`/`App`/`Online`; `Domain` may import only `Domain.*` and Elm packages (not Settings/Ports or anything above).
 
 ## 3. Where concepts live (quick index)
 
@@ -103,7 +104,11 @@ Boot (`public/index.html`): PeerJS CDN → `ports/media.js` → `ports/peer.js` 
 
 [`reference/oracle.html`](../reference/oracle.html) is the bundled JS rule monolith — parity source of truth for Match quirks, AFK windows, deck composition, and golden tests. Elm Domain aims to match it; it is not runtime code for the Elm app.
 
-## 10. Reading order
+## 10. Layer enforcement (elm-review)
+
+`NoLayerViolation` (`review/src/NoLayerViolation.elm`) fails CI on forbidden cross-layer imports in `src/`. Run `npm run review` (or `npm run check`). Test modules are not constrained by this rule.
+
+## 11. Reading order
 
 1. [README.md](../README.md) — how to run locally
 2. This file — layers and flows
