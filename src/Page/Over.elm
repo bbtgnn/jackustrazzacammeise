@@ -11,15 +11,14 @@ module Page.Over exposing
     , fromHost
     , fromLocal
     , hydrateGuest
-    , hydrateHost
     , update
     , view
     )
 
-{-| Result screen for Local / Host / Guest. Owns rematch / quit / leave intents.
+{-| Result screen for Local / Host / Guest. Owns rematch / quit / leave Outs.
 
-Projects Table endings into a slim Result (+ Host rematch seed); does not hang
-full Local/Host/Guest Table models.
+Projects Table endings into a slim Result (+ Host rematch seed); Rematch Outs
+carry begun table + effects so Route only steps Screen and batches ports.
 
 -}
 
@@ -29,6 +28,7 @@ import Fx.Overlay exposing (Overlay)
 import Html exposing (Html, button, div, h2, li, main_, ol, p, text)
 import Html.Attributes as Attr
 import Html.Events as Events
+import Online.Connection as Conn
 import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Online.Protocol exposing (Snapshot)
@@ -36,7 +36,7 @@ import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
-import Settings exposing (Speed)
+import Settings exposing (Settings, Speed)
 import Ui.FxView as FxView
 
 
@@ -51,7 +51,7 @@ type alias LocalResult =
     }
 
 
-{-| Fields HostLink.rematch needs besides Result.match (seat names / presence plans).
+{-| Fields rematch needs besides Result.match (seat names / presence plans).
 -}
 type alias RematchSeed =
     { presence : OnlinePresence.Presence
@@ -119,7 +119,7 @@ fromGuest guest =
         }
 
 
-{-| Rebuild a Host Table stub from Result + RematchSeed for HostLink.rematch / leave.
+{-| Rebuild a Host Table stub from Result + RematchSeed for rematch / leave.
 -}
 hydrateHost : HostResult -> HostTable.Model
 hydrateHost result =
@@ -193,9 +193,10 @@ type Msg
 
 type Out
     = NoOut
-    | RequestRematch
     | QuitToSetup
     | LeaveToLobby
+    | RematchLocal LocalTable.Model (List LocalTable.Effect)
+    | RematchHost HostTable.Model HostTable.Model (List HostTable.Effect)
 
 
 type alias ViewConfig msg =
@@ -211,16 +212,35 @@ type alias ViewConfig msg =
 -- UPDATE
 
 
-update : Msg -> Model -> ( Model, Cmd Msg, Out )
-update msg model =
+update : { seed : Int, settings : Settings } -> Msg -> Model -> ( Model, Cmd Msg, Out )
+update ctx msg model =
     case msg of
         Rematch ->
             case model of
+                Local _ ->
+                    let
+                        cfg =
+                            { settings = ctx.settings
+                            , autoForSeat = \_ -> ctx.settings.auto
+                            }
+
+                        ( local1, effects ) =
+                            LocalTable.begin cfg ctx.seed
+                    in
+                    ( model, Cmd.none, RematchLocal local1 effects )
+
+                Host hostResult ->
+                    let
+                        host0 =
+                            hydrateHost hostResult
+
+                        ( host1, effects ) =
+                            rematchHost ctx.settings ctx.seed host0
+                    in
+                    ( model, Cmd.none, RematchHost host0 host1 effects )
+
                 Guest _ ->
                     ( model, Cmd.none, NoOut )
-
-                _ ->
-                    ( model, Cmd.none, RequestRematch )
 
         QuitOrLeave ->
             case model of
@@ -232,6 +252,44 @@ update msg model =
 
                 Guest _ ->
                     ( model, Cmd.none, LeaveToLobby )
+
+
+
+-- REMATCH
+
+
+rematchHost : Settings -> Int -> HostTable.Model -> ( HostTable.Model, List HostTable.Effect )
+rematchHost settings seed host0 =
+    let
+        present =
+            Conn.peers host0.presence.connection |> List.map .peer
+
+        plans =
+            Host.rematchPlans
+                (List.map .name (Match.seats host0.pacing.match))
+                host0.host.bindings
+                (Match.seats host0.pacing.match)
+                present
+
+        bindings =
+            Host.bindingsFromPlans plans
+
+        cfg =
+            { settings = settings
+            , autoForSeat = \_ -> settings.auto
+            }
+    in
+    HostTable.rematch cfg
+        { plans = plans
+        , seed = seed
+        , minSeconds = settings.min
+        , scheduleId = host0.pacing.scheduleId
+        , fxGen = host0.pacing.fxGen
+        }
+        host0.presence
+        bindings
+        host0.host.cpuFill
+        host0
 
 
 

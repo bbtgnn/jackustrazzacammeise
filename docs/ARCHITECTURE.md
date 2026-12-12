@@ -55,9 +55,9 @@ Hard forbids (also what the review rule checks): `Page` must not import `App`; `
 `Main` is a thin `Browser.element`: flags → `Env`, subscriptions from ports, `update`/`view` delegated into `App.Screen`.
 
 - **Screen** (`App.Screen`): phantom-tagged outer lifecycle — Setup ⇄ Lobby → Table → Over (quit back to Setup).
-- **Route** (`App.Route`): handlers for those transitions (not URL routing).
+- **Route** (`App.Route`): Screen.step + port/apply batch for transitions (not URL routing). Begin/rematch/enter recipes live on page Intent/Out.
 - **TableDriver** (`App.TableDriver`): sole Root↔Table adapter — one TablePlay-shaped `drive`/`apply`/`view` + `setAuto`.
-- **HostLink** / **GuestLink**: host- and guest-side online wiring kept out of page modules.
+- **HostLink** / **GuestLink**: host- and guest-side online peer/leave/heartbeat wiring; page modules own Match begin/rematch Intents.
 
 ## 5. Match data flow: Action → Match → Snapshot → Guest
 

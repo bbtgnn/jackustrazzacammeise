@@ -5,15 +5,14 @@ module App.TableDriver exposing
     , drive
     , guestConfig
     , hostConfig
-    , localConfig
     , setAuto
     , view
     )
 
 {-| Sole Root↔Table adapter: one TablePlay-shaped drive/apply/view + setAuto.
 
-`*Config` stay public so HostLink/GuestLink/Route can cross the Table Config seam
-without TableDriver wrapping Out modules.
+`hostConfig` / `guestConfig` stay public so HostLink/GuestLink/Route can cross the
+Table Config seam; local Config is private (page Intents own Local begin).
 
 -}
 

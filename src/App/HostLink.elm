@@ -1,21 +1,17 @@
 module App.HostLink exposing
-    ( beginFromLobby
-    , handlePeer
+    ( handlePeer
     , heartbeat
     , leaveCmds
-    , rematch
     )
 
-{-| Host-authoritative online I/O: begin/rematch/leave, peer wire decode, presence, heartbeat.
-Act / presence-delta Commit live in `Page.Table.Host`; peer/leave policy in `Online.Presence`.
+{-| Host-authoritative online I/O: leave, peer wire decode, presence, heartbeat.
+Begin/rematch recipes live on Lobby/Over Intents; act / presence-delta Commit in `Page.Table.Host`.
 -}
 
-import Domain.Match as Match
 import Json.Decode as Decode
 import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.HostRules as Host
 import Online.Presence as OnlinePresence
-import Page.Lobby as Lobby
 import Page.Table.Host as HostTable
 import Ports
 import Settings exposing (Settings)
@@ -24,97 +20,7 @@ import Time
 
 
 
--- BEGIN / REMATCH / LEAVE
-
-
-beginFromLobby : HostTable.Config -> Lobby.Model -> Settings -> Result String ( HostTable.Model, Cmd HostTable.Msg )
-beginFromLobby cfg lobby settings =
-    if Conn.role lobby.presence.connection /= Just Host || not (Conn.isInMatch lobby.presence.connection) then
-        Err ""
-
-    else
-        let
-            peers =
-                Conn.peers lobby.presence.connection
-
-            me =
-                peers
-                    |> List.filter .sameTab
-                    |> List.head
-                    |> Maybe.map .peer
-
-            plans =
-                Host.lobbySeatPlans
-                    { me = me
-                    , myName = displayName settings
-                    , peers = peers
-                    , cpuCount = lobby.host.cpuFill
-                    , cpuNames = Settings.cpuNames
-                    }
-
-            n =
-                List.length plans
-        in
-        if n < 2 then
-            Err "Servono almeno 2 posti al tavolo."
-
-        else
-            let
-                presence =
-                    let
-                        p =
-                            lobby.presence
-                    in
-                    { p | onlineStatus = "" }
-
-                bindings =
-                    Host.bindingsFromPlans plans
-
-                ( host0, effects ) =
-                    HostTable.begin cfg
-                        { plans = plans
-                        , seed = lobby.seed
-                        , minSeconds = settings.min
-                        , scheduleId = 0
-                        , fxGen = 0
-                        }
-                        presence
-                        bindings
-                        lobby.host.cpuFill
-            in
-            Ok (HostTable.effectsToCmd cfg host0 effects)
-
-
-rematch : HostTable.Config -> Settings -> Int -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
-rematch cfg settings seed host0 =
-    let
-        present =
-            Conn.peers host0.presence.connection |> List.map .peer
-
-        plans =
-            Host.rematchPlans
-                (List.map .name (Match.seats host0.pacing.match))
-                host0.host.bindings
-                (Match.seats host0.pacing.match)
-                present
-
-        bindings =
-            Host.bindingsFromPlans plans
-
-        ( host1, effects ) =
-            HostTable.rematch cfg
-                { plans = plans
-                , seed = seed
-                , minSeconds = settings.min
-                , scheduleId = host0.pacing.scheduleId
-                , fxGen = host0.pacing.fxGen
-                }
-                host0.presence
-                bindings
-                host0.host.cpuFill
-                host0
-    in
-    HostTable.effectsToCmd cfg host1 effects
+-- LEAVE
 
 
 leaveCmds : Conn.Connection -> Cmd HostTable.Msg

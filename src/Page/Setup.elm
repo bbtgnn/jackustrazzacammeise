@@ -9,13 +9,14 @@ module Page.Setup exposing
     )
 
 {-| Local setup form: Model/Msg/update/view.
-Form msgs stay here; leaving Setup is a tagged Intent for the root.
-Online lobby lives on Page.Lobby — Gioca online requests enter Lobby.
+Form msgs stay here; StartLocal / EnterLobby Intents carry transition payloads for Route.
 -}
 
 import Html exposing (Html, br, button, div, h1, h2, input, main_, p, section, span, text)
 import Html.Attributes as Attr
 import Html.Events as Events
+import Page.Lobby as Lobby
+import Page.Table.Local as LocalTable
 import Settings exposing (Settings, Speed)
 import Ui.Seg as Seg
 
@@ -63,60 +64,81 @@ type Msg
 
 type Intent
     = NoIntent
-    | RequestStartLocal
-    | RequestEnterLobby
+    | PersistSettings
+    | StartLocal LocalTable.Model (List LocalTable.Effect)
+    | EnterLobby Lobby.Model
 
 
 
 -- UPDATE
 
 
-update : Msg -> Model -> ( Model, Intent )
-update msg model =
+update : { seed : Int } -> Msg -> Model -> ( Model, Intent )
+update ctx msg model =
     case msg of
         SetMode Local ->
             ( { model
                 | mode = Local
                 , settings = setMode Local model.settings
               }
-            , NoIntent
+            , PersistSettings
             )
 
         SetMode Online ->
-            ( model, RequestEnterLobby )
+            let
+                settings1 =
+                    setMode Online model.settings
+
+                lobby =
+                    Lobby.init { oname = settings1.oname, seed = ctx.seed }
+            in
+            ( { model | settings = settings1 }, EnterLobby lobby )
 
         IncPlayers ->
-            ( setCount (List.length model.settings.players + 1) model, NoIntent )
+            ( setCount (List.length model.settings.players + 1) model, PersistSettings )
 
         DecPlayers ->
-            ( setCount (List.length model.settings.players - 1) model, NoIntent )
+            ( setCount (List.length model.settings.players - 1) model, PersistSettings )
 
         NameInput i name ->
-            ( mapPlayer i (\p -> { p | name = String.left 12 name }) model, NoIntent )
+            ( mapPlayer i (\p -> { p | name = String.left 12 name }) model, PersistSettings )
 
         ToggleCpu i ->
-            ( mapPlayer i (\p -> { p | cpu = not p.cpu }) model, NoIntent )
+            ( mapPlayer i (\p -> { p | cpu = not p.cpu }) model, PersistSettings )
 
         SetSpeed speed ->
-            ( mapSettings (\s -> { s | speed = speed }) model, NoIntent )
+            ( mapSettings (\s -> { s | speed = speed }) model, PersistSettings )
 
         SetTk tk ->
-            ( mapSettings (\s -> { s | tk = tk }) model, NoIntent )
+            ( mapSettings (\s -> { s | tk = tk }) model, PersistSettings )
 
         SetAuto auto ->
-            ( mapSettings (\s -> { s | auto = auto }) model, NoIntent )
+            ( mapSettings (\s -> { s | auto = auto }) model, PersistSettings )
 
         SetSound sound ->
-            ( mapSettings (\s -> { s | sound = sound }) model, NoIntent )
+            ( mapSettings (\s -> { s | sound = sound }) model, PersistSettings )
 
         IncMin ->
-            ( bumpMin 1 model, NoIntent )
+            ( bumpMin 1 model, PersistSettings )
 
         DecMin ->
-            ( bumpMin -1 model, NoIntent )
+            ( bumpMin -1 model, PersistSettings )
 
         StartMatch ->
-            ( model, RequestStartLocal )
+            if model.mode /= Local then
+                ( model, NoIntent )
+
+            else
+                let
+                    cfg =
+                        { settings = model.settings
+                        , autoForSeat = \_ -> model.settings.auto
+                        }
+
+                    ( local1, effects ) =
+                        LocalTable.begin cfg ctx.seed
+                in
+                ( model, StartLocal local1 effects )
 
 
 

@@ -16,7 +16,7 @@ module App.Route exposing
     , settingsLoaded
     )
 
-{-| Root I/O + screen transition handlers. Main is Browser.element shell only.
+{-| Root I/O + screen transitions: Screen.step + port/apply batch. Page Intents carry recipes.
 -}
 
 import Anim.Engine.Transition as Transition
@@ -33,6 +33,7 @@ import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
+import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
 import Settings exposing (Speed)
@@ -54,7 +55,7 @@ handleSetup msgs setupMsg model =
         Screen.AtSetup setup0 ->
             let
                 ( setup1, intent ) =
-                    Setup.update setupMsg setup0
+                    Setup.update { seed = model.env.seed } setupMsg setup0
 
                 env =
                     model.env
@@ -67,49 +68,22 @@ handleSetup msgs setupMsg model =
             in
             case intent of
                 Setup.NoIntent ->
-                    if isSettingsMsg setupMsg then
-                        ( model1, Ports.settingsSave (Settings.encode model1.env.settings) )
+                    ( model1, Cmd.none )
 
-                    else
-                        ( model1, Cmd.none )
+                Setup.PersistSettings ->
+                    ( model1, Ports.settingsSave (Settings.encode model1.env.settings) )
 
-                Setup.RequestStartLocal ->
-                    if setup1.mode /= Setup.Local then
-                        ( model1, Cmd.none )
+                Setup.StartLocal local1 effects ->
+                    TableDriver.apply model1
+                        Nothing
+                        (Screen.Local local1)
+                        (Cmd.map (msgs.table << TableDriver.Local) (LocalTable.effectsToCmd effects))
 
-                    else
-                        let
-                            ( local1, effects ) =
-                                LocalTable.begin (TableDriver.localConfig model1) model1.env.seed
-                        in
-                        TableDriver.apply model1
-                            Nothing
-                            (Screen.Local local1)
-                            (Cmd.map (msgs.table << TableDriver.Local) (LocalTable.effectsToCmd effects))
-
-                Setup.RequestEnterLobby ->
-                    let
-                        lobby =
-                            Lobby.init { oname = model1.env.settings.oname, seed = model1.env.seed }
-
-                        settings1 =
-                            let
-                                s =
-                                    model1.env.settings
-                            in
-                            { s | mode = "online" }
-                    in
+                Setup.EnterLobby lobby ->
                     case Screen.step (Screen.EnterLobby lobby) model1.screen of
                         Just screen ->
-                            let
-                                env1 =
-                                    model1.env
-                            in
-                            ( { model1
-                                | screen = screen
-                                , env = { env1 | settings = settings1 }
-                              }
-                            , Ports.settingsSave (Settings.encode settings1)
+                            ( { model1 | screen = screen }
+                            , Ports.settingsSave (Settings.encode model1.env.settings)
                             )
 
                         Nothing ->
@@ -125,7 +99,7 @@ handleLobby msgs lobbyMsg model =
         Screen.AtLobby lobby0 ->
             let
                 ( lobby1, cmd, intent ) =
-                    Lobby.update lobbyMsg lobby0
+                    Lobby.update model.env.settings lobbyMsg lobby0
 
                 env =
                     model.env
@@ -150,53 +124,26 @@ handleLobby msgs lobbyMsg model =
             in
             case intent of
                 Lobby.Stay ->
-                    case lobbyMsg of
-                        Lobby.NameInput _ ->
-                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.env.settings) ] )
+                    ( model1, mapped )
 
-                        Lobby.CreateTable ->
-                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.env.settings) ] )
-
-                        Lobby.JoinTable ->
-                            ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.env.settings) ] )
-
-                        _ ->
-                            ( model1, mapped )
+                Lobby.PersistStay ->
+                    ( model1, Cmd.batch [ mapped, Ports.settingsSave (Settings.encode model1.env.settings) ] )
 
                 Lobby.QuitToSetup ->
-                    ( { model1 | screen = Screen.setup { mode = Setup.Local, settings = model1.env.settings } }, mapped )
+                    ( { model1 | screen = quitToLocalSetup model1 }, mapped )
 
-                Lobby.StartOnlineMatch ->
-                    case HostLink.beginFromLobby (TableDriver.hostConfig model1) lobby1 model1.env.settings of
-                        Err status ->
-                            if String.isEmpty status then
-                                ( model1, mapped )
+                Lobby.BeginHost host0 effects ->
+                    let
+                        ( host1, hcmd0 ) =
+                            HostTable.effectsToCmd (TableDriver.hostConfig model1) host0 effects
 
-                            else
-                                ( { model1
-                                    | screen =
-                                        Screen.mapLobby
-                                            (\l ->
-                                                let
-                                                    p =
-                                                        l.presence
-                                                in
-                                                { l | presence = { p | onlineStatus = status } }
-                                            )
-                                            model1.screen
-                                  }
-                                , mapped
-                                )
-
-                        Ok ( host0, hcmd ) ->
-                            let
-                                ( m2, acmd ) =
-                                    TableDriver.apply model1
-                                        Nothing
-                                        (Screen.Host host0)
-                                        (Cmd.map (msgs.table << TableDriver.Host) hcmd)
-                            in
-                            ( m2, Cmd.batch [ mapped, acmd ] )
+                        ( m2, acmd ) =
+                            TableDriver.apply model1
+                                Nothing
+                                (Screen.Host host1)
+                                (Cmd.map (msgs.table << TableDriver.Host) hcmd0)
+                    in
+                    ( m2, Cmd.batch [ mapped, acmd ] )
 
         _ ->
             ( model, Cmd.none )
@@ -208,7 +155,10 @@ handleOver msgs overMsg model =
         Screen.AtOver over0 ->
             let
                 ( over1, cmd, out ) =
-                    Over.update overMsg over0
+                    Over.update
+                        { seed = model.env.seed, settings = model.env.settings }
+                        overMsg
+                        over0
 
                 model1 =
                     { model | screen = Screen.mapOver (\_ -> over1) model.screen }
@@ -228,49 +178,38 @@ handleOver msgs overMsg model =
                 Over.LeaveToLobby ->
                     leaveOnline model1 msgs
 
-                Over.RequestRematch ->
-                    case over1 of
-                        Over.Local _ ->
-                            let
-                                ( local1, effects ) =
-                                    LocalTable.begin (TableDriver.localConfig model1) model1.env.seed
+                Over.RematchLocal local1 effects ->
+                    let
+                        lcmd =
+                            Cmd.map (msgs.table << TableDriver.Local) (LocalTable.effectsToCmd effects)
+                    in
+                    case Screen.step (Screen.Rematch (Screen.Local local1)) model1.screen of
+                        Just screen ->
+                            TableDriver.apply { model1 | screen = screen } Nothing (Screen.Local local1) lcmd
 
-                                lcmd =
-                                    Cmd.map (msgs.table << TableDriver.Local) (LocalTable.effectsToCmd effects)
-                            in
-                            case Screen.step (Screen.Rematch (Screen.Local local1)) model1.screen of
-                                Just screen ->
-                                    TableDriver.apply { model1 | screen = screen } Nothing (Screen.Local local1) lcmd
-
-                                Nothing ->
-                                    ( model1, mapped )
-
-                        Over.Host hostResult ->
-                            let
-                                host0 =
-                                    Over.hydrateHost hostResult
-
-                                ( host1, hcmd0 ) =
-                                    HostLink.rematch (TableDriver.hostConfig model1) model1.env.settings model1.env.seed host0
-
-                                hcmd =
-                                    Cmd.map (msgs.table << TableDriver.Host) hcmd0
-                            in
-                            case Screen.step (Screen.Rematch (Screen.Host host1)) model1.screen of
-                                Just screen ->
-                                    TableDriver.apply { model1 | screen = screen }
-                                        (Just (Screen.Host host0))
-                                        (Screen.Host host1)
-                                        hcmd
-
-                                Nothing ->
-                                    TableDriver.apply model1
-                                        (Just (Screen.Host host0))
-                                        (Screen.Host host1)
-                                        hcmd
-
-                        Over.Guest _ ->
+                        Nothing ->
                             ( model1, mapped )
+
+                Over.RematchHost host0 host1 effects ->
+                    let
+                        ( host2, hcmd0 ) =
+                            HostTable.effectsToCmd (TableDriver.hostConfig model1) host1 effects
+
+                        hcmd =
+                            Cmd.map (msgs.table << TableDriver.Host) hcmd0
+                    in
+                    case Screen.step (Screen.Rematch (Screen.Host host2)) model1.screen of
+                        Just screen ->
+                            TableDriver.apply { model1 | screen = screen }
+                                (Just (Screen.Host host0))
+                                (Screen.Host host2)
+                                hcmd
+
+                        Nothing ->
+                            TableDriver.apply model1
+                                (Just (Screen.Host host0))
+                                (Screen.Host host2)
+                                hcmd
 
         _ ->
             ( model, Cmd.none )
@@ -571,46 +510,6 @@ isOnlineGuest model =
             Conn.role p.connection == Just Guest
 
         Nothing ->
-            False
-
-
-isSettingsMsg : Setup.Msg -> Bool
-isSettingsMsg msg =
-    case msg of
-        Setup.SetSpeed _ ->
-            True
-
-        Setup.SetTk _ ->
-            True
-
-        Setup.SetAuto _ ->
-            True
-
-        Setup.SetSound _ ->
-            True
-
-        Setup.SetMode _ ->
-            True
-
-        Setup.IncPlayers ->
-            True
-
-        Setup.DecPlayers ->
-            True
-
-        Setup.NameInput _ _ ->
-            True
-
-        Setup.ToggleCpu _ ->
-            True
-
-        Setup.IncMin ->
-            True
-
-        Setup.DecMin ->
-            True
-
-        _ ->
             False
 
 

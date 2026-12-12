@@ -9,6 +9,7 @@ module Page.Lobby exposing
     )
 
 {-| Online Table before Match: create/join, peers, host-gone. Presence travels with this screen.
+BeginHost Intent carries Host table + effects so Route only steps Screen and batches ports.
 -}
 
 import Html exposing (Html, button, div, h2, input, li, main_, p, section, span, text)
@@ -19,7 +20,9 @@ import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.GuestMirror as Guest
 import Online.HostRules as Host
 import Online.Presence as OnlinePresence
+import Page.Table.Host as HostTable
 import Ports
+import Settings exposing (Settings)
 import Task
 import Time
 
@@ -68,19 +71,20 @@ type Msg
 
 type Intent
     = Stay
+    | PersistStay
     | QuitToSetup
-    | StartOnlineMatch
+    | BeginHost HostTable.Model (List HostTable.Effect)
 
 
 
 -- UPDATE
 
 
-update : Msg -> Model -> ( Model, Cmd Msg, Intent )
-update msg model =
+update : Settings -> Msg -> Model -> ( Model, Cmd Msg, Intent )
+update settings msg model =
     case msg of
         NameInput name ->
-            ( { model | oname = String.left 12 name }, Cmd.none, Stay )
+            ( { model | oname = String.left 12 name }, Cmd.none, PersistStay )
 
         CodeInput code ->
             ( mapPresence (\p -> { p | onlineCode = String.left 4 (String.toLower code) }) model
@@ -161,10 +165,23 @@ update msg model =
                 else
                     case Conn.step MatchStarted model.presence.connection of
                         Just inMatch ->
-                            ( mapPresence (\p -> { p | connection = inMatch, onlineStatus = "" }) model
-                            , Cmd.none
-                            , StartOnlineMatch
-                            )
+                            let
+                                model1 =
+                                    mapPresence (\p -> { p | connection = inMatch, onlineStatus = "" }) model
+                            in
+                            case beginHost settings model1 of
+                                Err status ->
+                                    if String.isEmpty status then
+                                        ( model1, Cmd.none, Stay )
+
+                                    else
+                                        ( mapPresence (\p -> { p | onlineStatus = status }) model1
+                                        , Cmd.none
+                                        , Stay
+                                        )
+
+                                Ok ( host0, effects ) ->
+                                    ( model1, Cmd.none, BeginHost host0 effects )
 
                         Nothing ->
                             ( model, Cmd.none, Stay )
@@ -277,7 +294,7 @@ beginOnline role model =
             in
             ( next
             , Ports.peerCmd (Conn.encodeJoin role code name)
-            , Stay
+            , PersistStay
             )
 
         Nothing ->
@@ -285,6 +302,70 @@ beginOnline role model =
             , Cmd.none
             , Stay
             )
+
+
+{-| Host Match begin from Lobby presence (was App.HostLink.beginFromLobby).
+-}
+beginHost : Settings -> Model -> Result String ( HostTable.Model, List HostTable.Effect )
+beginHost settings lobby =
+    if Conn.role lobby.presence.connection /= Just Host || not (Conn.isInMatch lobby.presence.connection) then
+        Err ""
+
+    else
+        let
+            peers =
+                Conn.peers lobby.presence.connection
+
+            me =
+                peers
+                    |> List.filter .sameTab
+                    |> List.head
+                    |> Maybe.map .peer
+
+            plans =
+                Host.lobbySeatPlans
+                    { me = me
+                    , myName = Conn.trimDisplayName lobby.oname
+                    , peers = peers
+                    , cpuCount = lobby.host.cpuFill
+                    , cpuNames = Settings.cpuNames
+                    }
+
+            n =
+                List.length plans
+        in
+        if n < 2 then
+            Err "Servono almeno 2 posti al tavolo."
+
+        else
+            let
+                presence =
+                    let
+                        p =
+                            lobby.presence
+                    in
+                    { p | onlineStatus = "" }
+
+                bindings =
+                    Host.bindingsFromPlans plans
+
+                cfg =
+                    { settings = settings
+                    , autoForSeat = \_ -> settings.auto
+                    }
+            in
+            Ok
+                (HostTable.begin cfg
+                    { plans = plans
+                    , seed = lobby.seed
+                    , minSeconds = settings.min
+                    , scheduleId = 0
+                    , fxGen = 0
+                    }
+                    presence
+                    bindings
+                    lobby.host.cpuFill
+                )
 
 
 leave : Model -> ( Model, Cmd Msg, Intent )

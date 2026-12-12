@@ -9,6 +9,7 @@ import Online.Connection as Conn exposing (Event(..), Role(..))
 import Online.GuestMirror as Guest
 import Online.HostRules as Host
 import Page.Lobby as Lobby exposing (Intent(..), Msg(..))
+import Settings
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
@@ -17,6 +18,20 @@ import Test.Html.Selector as Selector
 seeded : Lobby.Model
 seeded =
     Lobby.init { oname = "Giò", seed = 42 }
+
+
+settings : Settings.Settings
+settings =
+    let
+        s =
+            Settings.defaults
+    in
+    { s | oname = "Giò" }
+
+
+lobbyUpdate : Lobby.Msg -> Lobby.Model -> ( Lobby.Model, Cmd Lobby.Msg, Lobby.Intent )
+lobbyUpdate =
+    Lobby.update settings
 
 
 lobbyPeers : List Conn.PeerInfo
@@ -78,32 +93,32 @@ tests =
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update (CodeInput "AbCdEf") seeded
+                        lobbyUpdate (CodeInput "AbCdEf") seeded
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
                     , \_ -> Expect.equal "abcd" after.presence.onlineCode
                     ]
                     ()
-        , test "NameInput truncates to 12; Stay" <|
+        , test "NameInput truncates to 12; PersistStay" <|
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update (NameInput "1234567890ABCDE") seeded
+                        lobbyUpdate (NameInput "1234567890ABCDE") seeded
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Stay intent
+                    [ \_ -> Expect.equal PersistStay intent
                     , \_ -> Expect.equal "1234567890AB" after.oname
                     ]
                     ()
-        , test "CreateTable starts Host joining and Stay" <|
+        , test "CreateTable starts Host joining and PersistStay" <|
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update CreateTable seeded
+                        lobbyUpdate CreateTable seeded
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Stay intent
+                    [ \_ -> Expect.equal PersistStay intent
                     , \_ -> Expect.equal (Just Host) (Conn.role after.presence.connection)
                     , \_ -> Expect.equal True (Conn.isJoining after.presence.connection)
                     , \_ -> Expect.equal 4 (String.length after.presence.onlineCode)
@@ -113,7 +128,7 @@ tests =
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update JoinTable (withCode "ab" seeded)
+                        lobbyUpdate JoinTable (withCode "ab" seeded)
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
@@ -124,14 +139,14 @@ tests =
                             after.presence.onlineStatus
                     ]
                     ()
-        , test "JoinTable with 4-char code starts Guest joining" <|
+        , test "JoinTable with 4-char code starts Guest joining; PersistStay" <|
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update JoinTable (withCode "wxyz" seeded)
+                        lobbyUpdate JoinTable (withCode "wxyz" seeded)
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Stay intent
+                    [ \_ -> Expect.equal PersistStay intent
                     , \_ -> Expect.equal (Just Guest) (Conn.role after.presence.connection)
                     , \_ -> Expect.equal True (Conn.isJoining after.presence.connection)
                     , \_ -> Expect.equal "wxyz" after.presence.onlineCode
@@ -141,7 +156,7 @@ tests =
             \_ ->
                 let
                     ( _, _, intent ) =
-                        Lobby.update LeaveTable seeded
+                        lobbyUpdate LeaveTable seeded
                 in
                 Expect.equal QuitToSetup intent
         , test "peer Leave resets host/guest seats to Host.init/Guest.init" <|
@@ -151,7 +166,7 @@ tests =
                         Encode.object [ ( "t", Encode.string "left" ) ]
 
                     ( after, _, intent ) =
-                        Lobby.update (PeerMsg leaveWire) hostLobbyDirtySeats
+                        lobbyUpdate (PeerMsg leaveWire) hostLobbyDirtySeats
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
@@ -164,7 +179,7 @@ tests =
             \_ ->
                 let
                     ( after, _, intent ) =
-                        Lobby.update StartMatch seeded
+                        lobbyUpdate StartMatch seeded
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay intent
@@ -175,10 +190,10 @@ tests =
             \_ ->
                 let
                     ( up, _, i1 ) =
-                        Lobby.update IncOnlineCpu seeded
+                        lobbyUpdate IncOnlineCpu seeded
 
                     ( down, _, i2 ) =
-                        Lobby.update DecOnlineCpu up
+                        lobbyUpdate DecOnlineCpu up
                 in
                 Expect.all
                     [ \_ -> Expect.equal Stay i1
