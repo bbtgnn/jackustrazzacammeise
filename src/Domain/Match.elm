@@ -45,6 +45,9 @@ module Domain.Match exposing
 {-| Pure Match engine: deal, play/claim, specials, AFK / CPU helpers.
 -}
 
+import StateMachine exposing (Allowed, State(..), untag)
+
+
 
 -- Types
 
@@ -141,13 +144,21 @@ type alias TimerState =
     }
 
 
+{-| Internal match surface: Play free / Prompt / Jack / Timer are mutually exclusive.
+-}
+type Mode
+    = Playing (State { jacking : Allowed, timing : Allowed, prompting : Allowed } {})
+    | Prompting (State { playing : Allowed } Prompt)
+    | Jacking (State { playing : Allowed, prompting : Allowed } JackState)
+    | Timing (State { playing : Allowed } TimerState)
+
+
 type alias Match =
     { seats : List Seat
     , center : List Card
     , claim : Maybe Claim
     , pend : Maybe Pend
-    , prompt : Maybe Prompt
-    , phase : Phase
+    , mode : Mode
     , next : Int
     , timerSet : Int
     , discardX : Int
@@ -155,8 +166,6 @@ type alias Match =
     , over : Bool
     , outN : Int
     , winnerIndex : Maybe Int
-    , jack : Maybe JackState
-    , timer : Maybe TimerState
     , burned : Int
     , tris : Int
     , rng : Int
@@ -423,8 +432,7 @@ blankMatch seats_ center_ next_ tSet x =
     , center = center_
     , claim = Nothing
     , pend = Nothing
-    , prompt = Nothing
-    , phase = Play
+    , mode = playingMode
     , next = next_
     , timerSet = tSet
     , discardX = x
@@ -432,13 +440,16 @@ blankMatch seats_ center_ next_ tSet x =
     , over = False
     , outN = 0
     , winnerIndex = Nothing
-    , jack = Nothing
-    , timer = Nothing
     , burned = 0
     , tris = 0
     , rng = 1
     , waiting = False
     }
+
+
+playingMode : Mode
+playingMode =
+    Playing (State {})
 
 
 pushCard : Int -> Card -> List Seat -> List Seat
@@ -474,12 +485,28 @@ claim m =
 
 prompt : Match -> Maybe Prompt
 prompt m =
-    m.prompt
+    case m.mode of
+        Prompting s ->
+            Just (untag s)
+
+        _ ->
+            Nothing
 
 
 phase : Match -> Phase
 phase m =
-    m.phase
+    case m.mode of
+        Playing _ ->
+            Play
+
+        Prompting _ ->
+            Play
+
+        Jacking _ ->
+            Jack
+
+        Timing _ ->
+            Timer
 
 
 isOver : Match -> Bool
@@ -592,7 +619,7 @@ expireTimer m =
 -}
 expireAfk : Match -> Match
 expireAfk m =
-    case m.prompt of
+    case prompt m of
         Just _ ->
             autoStep m
 
@@ -716,7 +743,7 @@ cpuSwap owner eligible m =
 -}
 autoStep : Match -> Match
 autoStep m =
-    case m.prompt of
+    case prompt m of
         Just (Swap sp) ->
             m
                 |> cpuSwap sp.seat sp.eligible
@@ -767,7 +794,7 @@ autoResolve m =
 
 autoResolveN : Int -> Match -> Match
 autoResolveN n m =
-    if n <= 0 || m.prompt == Nothing || m.over then
+    if n <= 0 || prompt m == Nothing || m.over then
         m
 
     else
@@ -789,24 +816,33 @@ randIndex len seed =
 
 step : Match -> Match
 step m =
-    case m.phase of
-        Play ->
-            case m.pend of
-                Just p ->
-                    resolvePend p m
+    case m.mode of
+        Playing _ ->
+            stepPlay m
 
-                Nothing ->
-                    if m.timerExpired && m.claim == Nothing then
-                        startTimer m
+        Prompting _ ->
+            -- Prompting derives phase=Play; same Step path as free Play (quirks-as-contract).
+            stepPlay m
 
-                    else
-                        playOne m
+        Jacking s ->
+            jackStep (untag s) m
 
-        Jack ->
-            jackStep m
+        Timing s ->
+            timerStep (untag s) m
 
-        Timer ->
-            timerStep m
+
+stepPlay : Match -> Match
+stepPlay m =
+    case m.pend of
+        Just p ->
+            resolvePend p m
+
+        Nothing ->
+            if m.timerExpired && m.claim == Nothing then
+                startTimer m
+
+            else
+                playOne m
 
 
 resolvePend : Pend -> Match -> Match
@@ -1120,13 +1156,13 @@ regolamentoWithAuto i m =
         case r1.stage of
             RegPlay ->
                 if List.isEmpty r1.drawn then
-                    { m1 | prompt = Nothing, next = nextAlive i m1 }
+                    { m1 | mode = playingMode, next = nextAlive i m1 }
 
                 else
-                    { m1 | prompt = Just (Regolamento r1) }
+                    { m1 | mode = Prompting (State (Regolamento r1)) }
 
             Pick ->
-                { m1 | prompt = Just (Regolamento r1) }
+                { m1 | mode = Prompting (State (Regolamento r1)) }
 
 
 {-| Oracle CPU RG path: rand-pick kk (or fewer) from each target, then cpuRegPick + regFinish.
@@ -1230,14 +1266,16 @@ regAdvanceMut r m =
 
 answer : Answer -> Match -> Match
 answer ans m =
-    case m.prompt of
-        Just (Regolamento r) ->
-            answerReg ans r m
+    case m.mode of
+        Prompting s ->
+            case untag s of
+                Regolamento r ->
+                    answerReg ans r m
 
-        Just (Swap sp) ->
-            answerSwap ans sp m
+                Swap sp ->
+                    answerSwap ans sp m
 
-        Nothing ->
+        _ ->
             m
 
 
@@ -1275,10 +1313,10 @@ answerReg ans r m =
                                 regAdvanceMut r1 m1
                         in
                         if r2.stage == RegPlay && List.isEmpty r2.drawn then
-                            { m2 | prompt = Nothing, next = nextAlive r.seat m2 }
+                            { m2 | mode = playingMode, next = nextAlive r.seat m2 }
 
                         else
-                            { m2 | prompt = Just (Regolamento r2) }
+                            { m2 | mode = Prompting (State (Regolamento r2)) }
 
         ( RegPlay, PlayDrawn x ) ->
             if x < 0 || x >= List.length r.drawn then
@@ -1308,7 +1346,7 @@ regFinish r playIdx m =
                 m1 =
                     checkOut
                         { m
-                            | prompt = Nothing
+                            | mode = playingMode
                             , center = rest ++ m.center ++ [ chosen.card ]
                         }
             in
@@ -1334,7 +1372,7 @@ answerSwap : Answer -> SwapState -> Match -> Match
 answerSwap ans sp m =
     case ans of
         Done ->
-            { m | prompt = Nothing }
+            { m | mode = playingMode }
 
         SwapSeats a b ->
             if a /= b && List.member a sp.eligible && List.member b sp.eligible then
@@ -1394,99 +1432,101 @@ startJack i c m =
                 collectTargets i m
         in
         { m
-            | phase = Jack
-            , jack =
-                Just
-                    { owner = i
-                    , own = c.special
-                    , queue = q
-                    , exempt = []
-                    }
+            | mode =
+                Jacking
+                    (State
+                        { owner = i
+                        , own = c.special
+                        , queue = q
+                        , exempt = []
+                        }
+                    )
         }
 
 
-jackStep : Match -> Match
-jackStep m =
-    case m.jack of
-        Nothing ->
-            { m | phase = Play }
+jackStep : JackState -> Match -> Match
+jackStep j m =
+    case j.queue of
+        [] ->
+            finishJack m j
 
-        Just j ->
-            case j.queue of
-                [] ->
-                    finishJack m j
+        seat :: rest ->
+            let
+                j1 =
+                    { j | queue = rest }
 
-                seat :: rest ->
-                    let
-                        j1 =
-                            { j | queue = rest }
-                    in
-                    case seatAt seat m.seats of
-                        Just p ->
-                            if p.alive && not (List.isEmpty p.deck) then
-                                case p.deck of
-                                    c :: deckRest ->
-                                        let
-                                            m1 =
-                                                updateSeat seat (\s -> { s | deck = deckRest }) m
+                setJack jState =
+                    { m | mode = Jacking (State jState) }
+            in
+            case seatAt seat m.seats of
+                Just p ->
+                    if p.alive && not (List.isEmpty p.deck) then
+                        case p.deck of
+                            c :: deckRest ->
+                                let
+                                    m1 =
+                                        updateSeat seat (\s -> { s | deck = deckRest }) m
 
-                                            m2 =
-                                                { m1 | center = m1.center ++ [ c ], jack = Just j1 }
-
-                                            m3 =
-                                                if c.rank == "Q" then
-                                                    { m2
-                                                        | jack =
-                                                            Just { j1 | exempt = j1.exempt ++ [ seat ] }
-                                                    }
-
-                                                else
-                                                    m2
-
-                                            m4 =
-                                                if checkTris m3 then
-                                                    burnCenter m3
-
-                                                else
-                                                    m3
-                                        in
-                                        if List.isEmpty (Maybe.map .queue m4.jack |> Maybe.withDefault []) then
-                                            case m4.jack of
-                                                Just jDone ->
-                                                    finishJack m4 jDone
-
-                                                Nothing ->
-                                                    m4
+                                    j2 =
+                                        if c.rank == "Q" then
+                                            { j1 | exempt = j1.exempt ++ [ seat ] }
 
                                         else
-                                            m4
+                                            j1
 
-                                    [] ->
-                                        if List.isEmpty rest then
-                                            finishJack { m | jack = Just j1 } j1
+                                    m2 =
+                                        { m1
+                                            | center = m1.center ++ [ c ]
+                                            , mode = Jacking (State j2)
+                                        }
+
+                                    m3 =
+                                        if checkTris m2 then
+                                            burnCenter m2
 
                                         else
-                                            { m | jack = Just j1 }
+                                            m2
 
-                            else if List.isEmpty rest then
-                                finishJack { m | jack = Just j1 } j1
+                                    jDone =
+                                        case m3.mode of
+                                            Jacking s ->
+                                                untag s
 
-                            else
-                                { m | jack = Just j1 }
+                                            _ ->
+                                                j2
+                                in
+                                if List.isEmpty jDone.queue then
+                                    finishJack m3 jDone
 
-                        Nothing ->
-                            if List.isEmpty rest then
-                                finishJack { m | jack = Just j1 } j1
+                                else
+                                    m3
 
-                            else
-                                { m | jack = Just j1 }
+                            [] ->
+                                if List.isEmpty rest then
+                                    finishJack (setJack j1) j1
+
+                                else
+                                    setJack j1
+
+                    else if List.isEmpty rest then
+                        finishJack (setJack j1) j1
+
+                    else
+                        setJack j1
+
+                Nothing ->
+                    if List.isEmpty rest then
+                        finishJack (setJack j1) j1
+
+                    else
+                        setJack j1
 
 
 finishJack : Match -> JackState -> Match
 finishJack m j =
     let
         m0 =
-            { m | jack = Nothing, phase = Play, next = nextAlive j.owner m }
+            { m | mode = playingMode, next = nextAlive j.owner m }
 
         m1 =
             checkOut m0
@@ -1515,13 +1555,15 @@ finishJack m j =
 
         else
             { m1
-                | prompt =
-                    Just
-                        (Swap
-                            { seat = j.owner
-                            , eligible = el
-                            , exempt = List.filter (\idx -> seatAlive m1 idx) j.exempt
-                            }
+                | mode =
+                    Prompting
+                        (State
+                            (Swap
+                                { seat = j.owner
+                                , eligible = el
+                                , exempt = List.filter (\idx -> seatAlive m1 idx) j.exempt
+                                }
+                            )
                         )
             }
 
@@ -1548,8 +1590,7 @@ startTimer m =
             buildTimerQueue s m.discardX m
     in
     { m
-        | phase = Timer
-        , timer = Just { queue = q, first = s }
+        | mode = Timing (State { queue = q, first = s })
     }
 
 
@@ -1573,80 +1614,71 @@ buildTimerQueue start x m =
     go start []
 
 
-timerStep : Match -> Match
-timerStep m =
-    case m.timer of
-        Nothing ->
-            { m | phase = Play }
+timerStep : TimerState -> Match -> Match
+timerStep t m =
+    case t.queue of
+        [] ->
+            finishTimer m t
 
-        Just t ->
-            case t.queue of
-                [] ->
-                    finishTimer m t
-
-                h :: rest ->
-                    case seatAt h.seat m.seats of
-                        Just p ->
-                            if p.alive && not (List.isEmpty p.deck) && h.left > 0 then
-                                case p.deck of
-                                    c :: deckRest ->
-                                        let
-                                            m1 =
-                                                updateSeat h.seat (\s -> { s | deck = deckRest }) m
-
-                                            m2 =
-                                                { m1 | center = m1.center ++ [ c ] }
-
-                                            m3 =
-                                                if checkTris m2 then
-                                                    burnCenter m2
-
-                                                else
-                                                    m2
-
-                                            h2 =
-                                                { h | left = h.left - 1 }
-
-                                            qFinal =
-                                                if h2.left <= 0 then
-                                                    rest
-
-                                                else
-                                                    case seatAt h.seat m3.seats of
-                                                        Just p2 ->
-                                                            if not p2.alive || List.isEmpty p2.deck then
-                                                                rest
-
-                                                            else
-                                                                h2 :: rest
-
-                                                        Nothing ->
-                                                            rest
-
-                                            m4 =
-                                                { m3 | timer = Just { t | queue = qFinal } }
-                                        in
-                                        if List.isEmpty qFinal then
-                                            finishTimer m4 { t | queue = [] }
-
-                                        else
-                                            m4
-
-                                    [] ->
-                                        let
-                                            m1 =
-                                                { m | timer = Just { t | queue = rest } }
-                                        in
-                                        if List.isEmpty rest then
-                                            finishTimer m1 { t | queue = [] }
-
-                                        else
-                                            m1
-
-                            else
+        h :: rest ->
+            let
+                setTimer tState =
+                    { m | mode = Timing (State tState) }
+            in
+            case seatAt h.seat m.seats of
+                Just p ->
+                    if p.alive && not (List.isEmpty p.deck) && h.left > 0 then
+                        case p.deck of
+                            c :: deckRest ->
                                 let
                                     m1 =
-                                        { m | timer = Just { t | queue = rest } }
+                                        updateSeat h.seat (\s -> { s | deck = deckRest }) m
+
+                                    m2 =
+                                        { m1 | center = m1.center ++ [ c ] }
+
+                                    m3 =
+                                        if checkTris m2 then
+                                            burnCenter m2
+
+                                        else
+                                            m2
+
+                                    h2 =
+                                        { h | left = h.left - 1 }
+
+                                    qFinal =
+                                        if h2.left <= 0 then
+                                            rest
+
+                                        else
+                                            case seatAt h.seat m3.seats of
+                                                Just p2 ->
+                                                    if not p2.alive || List.isEmpty p2.deck then
+                                                        rest
+
+                                                    else
+                                                        h2 :: rest
+
+                                                Nothing ->
+                                                    rest
+
+                                    tFinal =
+                                        { t | queue = qFinal }
+
+                                    m4 =
+                                        { m3 | mode = Timing (State tFinal) }
+                                in
+                                if List.isEmpty qFinal then
+                                    finishTimer m4 { t | queue = [] }
+
+                                else
+                                    m4
+
+                            [] ->
+                                let
+                                    m1 =
+                                        setTimer { t | queue = rest }
                                 in
                                 if List.isEmpty rest then
                                     finishTimer m1 { t | queue = [] }
@@ -1654,16 +1686,27 @@ timerStep m =
                                 else
                                     m1
 
-                        Nothing ->
-                            let
-                                m1 =
-                                    { m | timer = Just { t | queue = rest } }
-                            in
-                            if List.isEmpty rest then
-                                finishTimer m1 { t | queue = [] }
+                    else
+                        let
+                            m1 =
+                                setTimer { t | queue = rest }
+                        in
+                        if List.isEmpty rest then
+                            finishTimer m1 { t | queue = [] }
 
-                            else
-                                m1
+                        else
+                            m1
+
+                Nothing ->
+                    let
+                        m1 =
+                            setTimer { t | queue = rest }
+                    in
+                    if List.isEmpty rest then
+                        finishTimer m1 { t | queue = [] }
+
+                    else
+                        m1
 
 
 finishTimer : Match -> TimerState -> Match
@@ -1673,7 +1716,7 @@ finishTimer m t =
             checkOut m
     in
     if m1.over then
-        { m1 | timer = Nothing, phase = Play }
+        { m1 | mode = playingMode }
 
     else
         let
@@ -1702,9 +1745,8 @@ finishTimer m t =
             | timerSet = tSet
             , discardX = m1.discardX + r.dx
             , timerExpired = False
-            , phase = Play
+            , mode = playingMode
             , next = next
-            , timer = Nothing
         }
 
 
@@ -1866,9 +1908,18 @@ checkOut m =
 
 gameOver : Maybe Int -> Match -> Match
 gameOver w m =
+    let
+        mode1 =
+            case m.mode of
+                Prompting _ ->
+                    playingMode
+
+                other ->
+                    other
+    in
     { m
         | over = True
-        , prompt = Nothing
+        , mode = mode1
         , waiting = False
         , winnerIndex = w
     }
