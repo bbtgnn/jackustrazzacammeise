@@ -1,11 +1,15 @@
-module View.Setup exposing
-    ( Config
+module Page.Setup exposing
+    ( Intent(..)
     , Mode(..)
-    , State
+    , Model
+    , Msg(..)
+    , init
+    , update
     , view
     )
 
-{-| Setup shell + local roster + online create/join/lobby panel.
+{-| Local/online setup form: Model/Msg/update/view.
+Form msgs stay here; leaving Setup is a tagged Intent for the root.
 -}
 
 import Domain
@@ -15,7 +19,13 @@ import Html.Attributes as Attr
 import Html.Events as Events
 import Local.Settings as Settings exposing (Settings, Speed)
 import Online.Connection as Conn exposing (Connection, Role(..))
+import Online.Guest as Guest
+import Online.Host as Host
 import View.Shared as Shared
+
+
+
+-- MODEL
 
 
 type Mode
@@ -23,45 +33,163 @@ type Mode
     | Online
 
 
-type alias State =
+type alias Model =
     { mode : Mode
     , settings : Settings
     , onlineCode : String
     , onlineStatus : String
     , connection : Connection
-    , hostCpuFill : Int
+    , hostRetries : Int
+    , host : Host.HostState
+    , guest : Guest.GuestState
+    , remoteHostId : Maybe String
+    , hostGoneArmed : Bool
+    , hostGoneCheck : Int
     }
 
 
-type alias Config msg =
-    { setMode : Mode -> msg
-    , incPlayers : msg
-    , decPlayers : msg
-    , nameInput : Int -> String -> msg
-    , toggleCpu : Int -> msg
-    , setSpeed : Speed -> msg
-    , setTk : Speed -> msg
-    , setAuto : Bool -> msg
-    , setSound : Bool -> msg
-    , incMin : msg
-    , decMin : msg
-    , startMatch : msg
-    , onlineNameInput : String -> msg
-    , onlineCodeInput : String -> msg
-    , createTable : msg
-    , joinTable : msg
-    , leaveTable : msg
-    , incOnlineCpu : msg
-    , decOnlineCpu : msg
-    , startOnlineMatch : msg
+init : Model
+init =
+    { mode = Local
+    , settings = Settings.defaults
+    , onlineCode = ""
+    , onlineStatus = ""
+    , connection = Conn.idle
+    , hostRetries = 0
+    , host = Host.init
+    , guest = Guest.init
+    , remoteHostId = Nothing
+    , hostGoneArmed = False
+    , hostGoneCheck = 0
     }
 
 
-view : Config msg -> State -> Html msg
-view cfg state =
+
+-- MSG / INTENT
+
+
+type Msg
+    = SetMode Mode
+    | IncPlayers
+    | DecPlayers
+    | NameInput Int String
+    | ToggleCpu Int
+    | SetSpeed Speed
+    | SetTk Speed
+    | SetAuto Bool
+    | SetSound Bool
+    | IncMin
+    | DecMin
+    | OnlineNameInput String
+    | OnlineCodeInput String
+    | StartMatch
+    | CreateTable
+    | JoinTable
+    | LeaveTable
+    | IncOnlineCpu
+    | DecOnlineCpu
+    | StartOnlineMatch
+
+
+type Intent
+    = NoIntent
+    | RequestStartLocal
+    | RequestCreateTable
+    | RequestJoinTable
+    | RequestLeaveTable
+    | RequestStartOnlineMatch
+
+
+
+-- UPDATE
+
+
+update : Msg -> Model -> ( Model, Intent )
+update msg model =
+    case msg of
+        SetMode mode ->
+            ( { model
+                | mode = mode
+                , settings = setMode mode model.settings
+              }
+            , NoIntent
+            )
+
+        IncPlayers ->
+            ( setCount (List.length model.settings.players + 1) model, NoIntent )
+
+        DecPlayers ->
+            ( setCount (List.length model.settings.players - 1) model, NoIntent )
+
+        NameInput i name ->
+            ( mapPlayer i (\p -> { p | name = String.left 12 name }) model, NoIntent )
+
+        ToggleCpu i ->
+            ( mapPlayer i (\p -> { p | cpu = not p.cpu }) model, NoIntent )
+
+        SetSpeed speed ->
+            ( mapSettings (\s -> { s | speed = speed }) model, NoIntent )
+
+        SetTk tk ->
+            ( mapSettings (\s -> { s | tk = tk }) model, NoIntent )
+
+        SetAuto auto ->
+            ( mapSettings (\s -> { s | auto = auto }) model, NoIntent )
+
+        SetSound sound ->
+            ( mapSettings (\s -> { s | sound = sound }) model, NoIntent )
+
+        IncMin ->
+            ( bumpMin 1 model, NoIntent )
+
+        DecMin ->
+            ( bumpMin -1 model, NoIntent )
+
+        OnlineNameInput name ->
+            ( mapSettings (\s -> { s | oname = String.left 12 name }) model, NoIntent )
+
+        OnlineCodeInput code ->
+            ( { model | onlineCode = String.left 4 (String.toLower code) }, NoIntent )
+
+        StartMatch ->
+            ( model, RequestStartLocal )
+
+        CreateTable ->
+            ( model, RequestCreateTable )
+
+        JoinTable ->
+            ( model, RequestJoinTable )
+
+        LeaveTable ->
+            ( model, RequestLeaveTable )
+
+        IncOnlineCpu ->
+            let
+                h =
+                    model.host
+            in
+            ( { model | host = { h | cpuFill = min 8 (h.cpuFill + 1) } }, NoIntent )
+
+        DecOnlineCpu ->
+            let
+                h =
+                    model.host
+            in
+            ( { model | host = { h | cpuFill = max 0 (h.cpuFill - 1) } }, NoIntent )
+
+        StartOnlineMatch ->
+            ( model, RequestStartOnlineMatch )
+
+
+
+-- VIEW
+
+
+view : (Msg -> msg) -> Model -> Html msg
+view toMsg model =
     let
         s =
-            state.settings
+            model.settings
 
         n =
             List.length s.players
@@ -89,55 +217,55 @@ view cfg state =
             ]
         , section [ Attr.class "panel" ]
             [ div [ Attr.class "seg mode", Attr.id "mode" ]
-                [ modeButton cfg Local "Su questo telefono" (state.mode == Local)
-                , modeButton cfg Online "Gioca online" (state.mode == Online)
+                [ modeButton toMsg Local "Su questo telefono" (model.mode == Local)
+                , modeButton toMsg Online "Gioca online" (model.mode == Online)
                 ]
-            , case state.mode of
+            , case model.mode of
                 Local ->
                     div [ Attr.class "opt", Attr.id "localp" ]
                         [ h2 [] [ text "Giocatori" ]
                         , div [ Attr.class "stp" ]
-                            [ button [ Attr.type_ "button", Attr.attribute "aria-label" "Meno giocatori", Events.onClick cfg.decPlayers ] [ text "−" ]
+                            [ button [ Attr.type_ "button", Attr.attribute "aria-label" "Meno giocatori", Events.onClick (toMsg DecPlayers) ] [ text "−" ]
                             , Html.node "output" [ Attr.id "np" ] [ text (String.fromInt n) ]
-                            , button [ Attr.type_ "button", Attr.attribute "aria-label" "Più giocatori", Events.onClick cfg.incPlayers ] [ text "+" ]
+                            , button [ Attr.type_ "button", Attr.attribute "aria-label" "Più giocatori", Events.onClick (toMsg IncPlayers) ] [ text "+" ]
                             ]
                         , div [ Attr.id "plist", Attr.class "opt" ]
-                            (List.indexedMap (playerRow cfg) s.players)
+                            (List.indexedMap (playerRow toMsg) s.players)
                         , p [ Attr.class "note" ]
                             [ text "Tocca CPU o Umano per decidere chi gioca davvero. Con più umani vi passate il telefono." ]
                         ]
 
                 Online ->
-                    viewOnlinePanel cfg state
+                    viewOnlinePanel toMsg model
             , div [ Attr.id "timerp", Attr.class "opt" ]
                 [ h2 [] [ text "Timer" ]
                 , div [ Attr.class "stp" ]
-                    [ button [ Attr.type_ "button", Attr.attribute "aria-label" "Meno minuti", Events.onClick cfg.decMin ] [ text "−" ]
+                    [ button [ Attr.type_ "button", Attr.attribute "aria-label" "Meno minuti", Events.onClick (toMsg DecMin) ] [ text "−" ]
                     , Html.node "output" [ Attr.id "tmin" ] [ text (String.fromInt mins ++ " min") ]
-                    , button [ Attr.type_ "button", Attr.attribute "aria-label" "Più minuti", Events.onClick cfg.incMin ] [ text "+" ]
+                    , button [ Attr.type_ "button", Attr.attribute "aria-label" "Più minuti", Events.onClick (toMsg IncMin) ] [ text "+" ]
                     ]
                 , p [ Attr.class "note", Attr.id "tnote" ]
                     [ text ("Da regolamento con " ++ String.fromInt n ++ " giocatori: " ++ String.fromInt band ++ " minuti.") ]
                 ]
             , h2 [] [ text "Opzioni" ]
-            , Shared.speedSeg "Velocità della CPU" s.speed cfg.setSpeed
-            , Shared.speedSeg "Velocità delle prese" s.tk cfg.setTk
+            , Shared.speedSeg "Velocità della CPU" s.speed (toMsg << SetSpeed)
+            , Shared.speedSeg "Velocità delle prese" s.tk (toMsg << SetTk)
             , div [ Attr.class "opt", Attr.id "autop" ]
                 [ span [] [ text "Il tuo scarto" ]
                 , div [ Attr.class "seg" ]
-                    [ Shared.segBool False "Tocchi tu" (not s.auto) (cfg.setAuto False)
-                    , Shared.segBool True "Automatico" s.auto (cfg.setAuto True)
+                    [ Shared.segBool False "Tocchi tu" (not s.auto) (toMsg (SetAuto False))
+                    , Shared.segBool True "Automatico" s.auto (toMsg (SetAuto True))
                     ]
                 ]
             , div [ Attr.class "opt" ]
                 [ span [] [ text "Suoni" ]
                 , div [ Attr.class "seg" ]
-                    [ Shared.segBool True "Sì" s.sound (cfg.setSound True)
-                    , Shared.segBool False "No" (not s.sound) (cfg.setSound False)
+                    [ Shared.segBool True "Sì" s.sound (toMsg (SetSound True))
+                    , Shared.segBool False "No" (not s.sound) (toMsg (SetSound False))
                     ]
                 ]
-            , if state.mode == Local then
-                button [ Attr.type_ "button", Attr.id "go", Attr.class "big", Events.onClick cfg.startMatch ] [ text "Si gioca!" ]
+            , if model.mode == Local then
+                button [ Attr.type_ "button", Attr.id "go", Attr.class "big", Events.onClick (toMsg StartMatch) ] [ text "Si gioca!" ]
 
               else
                 text ""
@@ -145,14 +273,14 @@ view cfg state =
         ]
 
 
-viewOnlinePanel : Config msg -> State -> Html msg
-viewOnlinePanel cfg state =
+viewOnlinePanel : (Msg -> msg) -> Model -> Html msg
+viewOnlinePanel toMsg model =
     let
         inLobby =
-            Conn.isLobby state.connection || Conn.isJoining state.connection
+            Conn.isLobby model.connection || Conn.isJoining model.connection
 
         lobbyPeers =
-            Conn.peers state.connection
+            Conn.peers model.connection
                 |> List.filter (\p -> String.trim p.name /= "")
                 |> List.sortBy
                     (\p ->
@@ -166,17 +294,17 @@ viewOnlinePanel cfg state =
                     )
 
         codeLabel =
-            Maybe.withDefault state.onlineCode (Conn.code state.connection)
+            Maybe.withDefault model.onlineCode (Conn.code model.connection)
                 |> String.toUpper
 
         isHost =
-            Conn.role state.connection == Just Host
+            Conn.role model.connection == Just Host
     in
-    if Conn.isHostGone state.connection then
+    if Conn.isHostGone model.connection then
         div [ Attr.class "opt", Attr.id "onlinep" ]
             [ h2 [] [ text "Tavolo chiuso" ]
-            , p [ Attr.class "warn" ] [ text state.onlineStatus ]
-            , button [ Attr.type_ "button", Attr.class "ghost", Events.onClick cfg.leaveTable ] [ text "Torna al setup" ]
+            , p [ Attr.class "warn" ] [ text model.onlineStatus ]
+            , button [ Attr.type_ "button", Attr.class "ghost", Events.onClick (toMsg LeaveTable) ] [ text "Torna al setup" ]
             ]
 
     else if inLobby then
@@ -203,29 +331,29 @@ viewOnlinePanel cfg state =
                 )
             , p [ Attr.class "warn", Attr.id "lwait" ]
                 [ text
-                    (if Conn.isJoining state.connection then
-                        state.onlineStatus
+                    (if Conn.isJoining model.connection then
+                        model.onlineStatus
 
                      else
                         ""
                     )
                 ]
-            , if isHost && Conn.isLobby state.connection then
+            , if isHost && Conn.isLobby model.connection then
                 div [ Attr.id "lhost", Attr.class "opt" ]
                     [ div [ Attr.class "stp" ]
                         [ button
                             [ Attr.type_ "button"
                             , Attr.id "cm"
                             , Attr.attribute "aria-label" "Meno CPU"
-                            , Events.onClick cfg.decOnlineCpu
+                            , Events.onClick (toMsg DecOnlineCpu)
                             ]
                             [ text "−" ]
-                        , Html.node "output" [ Attr.id "cn" ] [ text (String.fromInt state.hostCpuFill) ]
+                        , Html.node "output" [ Attr.id "cn" ] [ text (String.fromInt model.host.cpuFill) ]
                         , button
                             [ Attr.type_ "button"
                             , Attr.id "cp"
                             , Attr.attribute "aria-label" "Più CPU"
-                            , Events.onClick cfg.incOnlineCpu
+                            , Events.onClick (toMsg IncOnlineCpu)
                             ]
                             [ text "+" ]
                         ]
@@ -234,15 +362,15 @@ viewOnlinePanel cfg state =
                         [ Attr.type_ "button"
                         , Attr.id "lstart"
                         , Attr.class "big"
-                        , Attr.disabled (List.length lobbyPeers + state.hostCpuFill < 2)
-                        , Events.onClick cfg.startOnlineMatch
+                        , Attr.disabled (List.length lobbyPeers + model.host.cpuFill < 2)
+                        , Events.onClick (toMsg StartOnlineMatch)
                         ]
                         [ text "Si gioca!" ]
                     ]
 
               else
                 text ""
-            , button [ Attr.type_ "button", Attr.id "lleave", Attr.class "ghost", Events.onClick cfg.leaveTable ] [ text "Esci dal tavolo" ]
+            , button [ Attr.type_ "button", Attr.id "lleave", Attr.class "ghost", Events.onClick (toMsg LeaveTable) ] [ text "Esci dal tavolo" ]
             ]
 
     else
@@ -258,8 +386,8 @@ viewOnlinePanel cfg state =
                     , Attr.type_ "text"
                     , Attr.maxlength 12
                     , Attr.attribute "autocomplete" "nickname"
-                    , Attr.value state.settings.oname
-                    , Events.onInput cfg.onlineNameInput
+                    , Attr.value model.settings.oname
+                    , Events.onInput (toMsg << OnlineNameInput)
                     ]
                     []
                 ]
@@ -267,7 +395,7 @@ viewOnlinePanel cfg state =
                 [ Attr.type_ "button"
                 , Attr.id "create"
                 , Attr.class "big"
-                , Events.onClick cfg.createTable
+                , Events.onClick (toMsg CreateTable)
                 ]
                 [ text "Crea un tavolo" ]
             , span [ Attr.class "note" ] [ text "Oppure entra al tavolo di un amico:" ]
@@ -281,19 +409,19 @@ viewOnlinePanel cfg state =
                     , Attr.attribute "aria-label" "Codice del tavolo"
                     , Attr.attribute "autocapitalize" "characters"
                     , Attr.attribute "autocomplete" "off"
-                    , Attr.value state.onlineCode
-                    , Events.onInput cfg.onlineCodeInput
+                    , Attr.value model.onlineCode
+                    , Events.onInput (toMsg << OnlineCodeInput)
                     ]
                     []
                 , button
                     [ Attr.type_ "button"
                     , Attr.id "join"
                     , Attr.class "big alt"
-                    , Events.onClick cfg.joinTable
+                    , Events.onClick (toMsg JoinTable)
                     ]
                     [ text "Entra" ]
                 ]
-            , p [ Attr.class "warn", Attr.id "ostat" ] [ text state.onlineStatus ]
+            , p [ Attr.class "warn", Attr.id "ostat" ] [ text model.onlineStatus ]
             ]
 
 
@@ -314,8 +442,8 @@ lobbyPeerRow p =
         ]
 
 
-playerRow : Config msg -> Int -> Settings.PlayerSetup -> Html msg
-playerRow cfg i p =
+playerRow : (Msg -> msg) -> Int -> Settings.PlayerSetup -> Html msg
+playerRow toMsg i p =
     div [ Attr.class "prow" ]
         [ input
             [ Attr.class "tx"
@@ -323,13 +451,13 @@ playerRow cfg i p =
             , Attr.value p.name
             , Attr.maxlength 12
             , Attr.attribute "aria-label" ("Nome giocatore " ++ String.fromInt (i + 1))
-            , Events.onInput (cfg.nameInput i)
+            , Events.onInput (\name -> toMsg (NameInput i name))
             ]
             []
         , button
             [ Attr.type_ "button"
             , Attr.classList [ ( "tog", True ), ( "on", not p.cpu ) ]
-            , Events.onClick (cfg.toggleCpu i)
+            , Events.onClick (toMsg (ToggleCpu i))
             ]
             [ text
                 (if p.cpu then
@@ -342,8 +470,8 @@ playerRow cfg i p =
         ]
 
 
-modeButton : Config msg -> Mode -> String -> Bool -> Html msg
-modeButton cfg mode label pressed =
+modeButton : (Msg -> msg) -> Mode -> String -> Bool -> Html msg
+modeButton toMsg mode label pressed =
     button
         [ Attr.type_ "button"
         , Attr.attribute "aria-pressed"
@@ -353,9 +481,77 @@ modeButton cfg mode label pressed =
              else
                 "false"
             )
-        , Events.onClick (cfg.setMode mode)
+        , Events.onClick (toMsg (SetMode mode))
         ]
         [ text label ]
+
+
+
+-- HELPERS
+
+
+setMode : Mode -> Settings -> Settings
+setMode mode s =
+    { s
+        | mode =
+            case mode of
+                Local ->
+                    "local"
+
+                Online ->
+                    "online"
+    }
+
+
+mapSettings : (Settings -> Settings) -> Model -> Model
+mapSettings f model =
+    { model | settings = f model.settings }
+
+
+setCount : Int -> Model -> Model
+setCount n model =
+    { model | settings = Settings.clampRoster n model.settings }
+
+
+mapPlayer : Int -> (Settings.PlayerSetup -> Settings.PlayerSetup) -> Model -> Model
+mapPlayer i f model =
+    let
+        s =
+            model.settings
+
+        players =
+            List.indexedMap
+                (\j p ->
+                    if j == i then
+                        f p
+
+                    else
+                        p
+                )
+                s.players
+    in
+    { model | settings = { s | players = players } }
+
+
+bumpMin : Int -> Model -> Model
+bumpMin delta model =
+    let
+        s =
+            model.settings
+
+        n =
+            List.length s.players
+
+        band =
+            defaultMin n
+
+        cur =
+            Maybe.withDefault band s.min
+
+        next =
+            clamp 1 30 (cur + delta)
+    in
+    { model | settings = { s | min = Just next } }
 
 
 defaultMin : Int -> Int

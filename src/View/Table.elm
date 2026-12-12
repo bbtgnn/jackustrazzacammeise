@@ -19,7 +19,7 @@ import Local.Fx as Fx
 import Local.Session as Session
 import Local.Settings as Settings exposing (Settings, Speed)
 import Local.Ui as Ui
-import View.Setup as Setup
+import Page.Setup as Setup
 import View.Shared as Shared
 
 

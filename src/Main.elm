@@ -1,9 +1,10 @@
-module Main exposing (Model, Msg(..), Mode(..), init, main, update, view)
+module Main exposing (Work, Msg(..), init, main, update, view)
 
 import Anim.Engine.Transition as Transition
 import Anim.Property.Opacity as Opacity
 import Anim.Property.Scale as Scale
-import App
+import Env exposing (Env)
+import Screen
 import Browser
 import Browser.Dom as Dom
 import Browser.Events
@@ -27,7 +28,7 @@ import Task
 import Time
 import View.GuestTable as GuestTableView
 import View.Over as Over
-import View.Setup as Setup
+import Page.Setup as Setup
 import View.Table as TableView
 
 
@@ -54,15 +55,18 @@ main =
 -- MODEL
 
 
-type Mode
-    = Local
-    | Online
-
-
 type alias Model =
-    { mode : Mode
+    { env : Env
+    , screen : Screen.Screen
+    }
+
+
+{-| Flat working state for update/view; packed into `{ env, screen }`.
+-}
+type alias Work =
+    { mode : Setup.Mode
     , settings : Settings
-    , app : App.App
+    , screen : Screen.Screen
     , log : List String
     , paused : Bool
     , menuOpen : Bool
@@ -90,20 +94,13 @@ type alias Model =
 
 
 type Msg
-    = SetMode Mode
+    = SetupMsg Setup.Msg
     | SettingsLoaded Decode.Value
     | GotSeed Time.Posix
-    | IncPlayers
-    | DecPlayers
-    | NameInput Int String
-    | ToggleCpu Int
     | SetSpeed Speed
     | SetTk Speed
     | SetAuto Bool
     | SetSound Bool
-    | IncMin
-    | DecMin
-    | StartMatch
     | HumanTap
     | Scheduled Int
     | Clock Float
@@ -115,14 +112,7 @@ type Msg
     | SwapToggle Int
     | SwapFinish
     | FocusNoOp
-    | OnlineNameInput String
-    | OnlineCodeInput String
-    | CreateTable
-    | JoinTable
     | LeaveTable
-    | IncOnlineCpu
-    | DecOnlineCpu
-    | StartOnlineMatch
     | RematchOnline
     | GuestRequestPause
     | GuestDismissMenu
@@ -144,40 +134,12 @@ type Msg
 
 init : Flags -> ( Model, Cmd Msg )
 init flags =
-    ( { mode = Local
-      , settings = Settings.defaults
-      , app = App.setup
-      , log = []
-      , paused = False
-      , menuOpen = False
-      , tLeft = 0
-      , scheduleId = 0
-      , afkLeft = Nothing
-      , swapSel = Nothing
-      , winnerName = Nothing
-      , seed = 1
-      , fxOverlay = Fx.emptyOverlay
-      , fxGen = 0
-      , slapId = Nothing
-      , motion =
-            Transition.init
-                [ Opacity.init "toast" 0
-                , Opacity.init "shout" 0
-                , Opacity.init "modal" 1
-                , Scale.init "toast" 1
-                , Scale.init "shout" 1
-                , Scale.init "modal" 1
-                ]
-      , reducedMotion = flags.reducedMotion
-      , connection = Conn.idle
-      , onlineCode = ""
-      , onlineStatus = ""
-      , hostRetries = 0
-      , host = Host.init
-      , guest = Guest.init
-      , remoteHostId = Nothing
-      , hostGoneArmed = False
-      , hostGoneCheck = 0
+    let
+        env =
+            Env.init flags.reducedMotion
+    in
+    ( { env = env
+      , screen = Screen.setup Setup.init
       }
     , Cmd.batch
         [ Ports.settingsLoad ()
@@ -186,15 +148,205 @@ init flags =
     )
 
 
+unzip : Model -> Work
+unzip model =
+    let
+        empty =
+            Screen.emptyPlayBag
+
+        bag =
+            case Screen.table model.screen of
+                Just t ->
+                    t.bag
+
+                Nothing ->
+                    case Screen.over model.screen of
+                        Just o ->
+                            o.bag
+
+                        Nothing ->
+                            case Screen.lobby model.screen of
+                                Just l ->
+                                    { empty
+                                        | mode = l.mode
+                                        , connection = l.connection
+                                        , onlineCode = l.onlineCode
+                                        , onlineStatus = l.onlineStatus
+                                        , hostRetries = l.hostRetries
+                                        , host = l.host
+                                        , guest = l.guest
+                                        , remoteHostId = l.remoteHostId
+                                        , hostGoneArmed = l.hostGoneArmed
+                                        , hostGoneCheck = l.hostGoneCheck
+                                    }
+
+                                Nothing ->
+                                    case Screen.setupModel model.screen of
+                                        Just s ->
+                                            { empty
+                                                | mode = s.mode
+                                                , connection = s.connection
+                                                , onlineCode = s.onlineCode
+                                                , onlineStatus = s.onlineStatus
+                                                , hostRetries = s.hostRetries
+                                                , host = s.host
+                                                , guest = s.guest
+                                                , remoteHostId = s.remoteHostId
+                                                , hostGoneArmed = s.hostGoneArmed
+                                                , hostGoneCheck = s.hostGoneCheck
+                                            }
+
+                                        Nothing ->
+                                            empty
+
+        setupSettings =
+            case Screen.setupModel model.screen of
+                Just s ->
+                    s.settings
+
+                Nothing ->
+                    model.env.settings
+    in
+    { mode = bag.mode
+    , settings = setupSettings
+    , screen = model.screen
+    , log = bag.log
+    , paused = bag.paused
+    , menuOpen = bag.menuOpen
+    , tLeft = bag.tLeft
+    , scheduleId = bag.scheduleId
+    , afkLeft = bag.afkLeft
+    , seed = model.env.seed
+    , swapSel = bag.swapSel
+    , winnerName = bag.winnerName
+    , fxOverlay = bag.fxOverlay
+    , fxGen = bag.fxGen
+    , slapId = bag.slapId
+    , motion = model.env.motion
+    , reducedMotion = model.env.reducedMotion
+    , connection = bag.connection
+    , onlineCode = bag.onlineCode
+    , onlineStatus = bag.onlineStatus
+    , hostRetries = bag.hostRetries
+    , host = bag.host
+    , guest = bag.guest
+    , remoteHostId = bag.remoteHostId
+    , hostGoneArmed = bag.hostGoneArmed
+    , hostGoneCheck = bag.hostGoneCheck
+    }
+
+
+workBag : Work -> Screen.PlayBag
+workBag w =
+    { mode = w.mode
+    , log = w.log
+    , paused = w.paused
+    , menuOpen = w.menuOpen
+    , tLeft = w.tLeft
+    , scheduleId = w.scheduleId
+    , afkLeft = w.afkLeft
+    , swapSel = w.swapSel
+    , winnerName = w.winnerName
+    , fxOverlay = w.fxOverlay
+    , fxGen = w.fxGen
+    , slapId = w.slapId
+    , connection = w.connection
+    , onlineCode = w.onlineCode
+    , onlineStatus = w.onlineStatus
+    , hostRetries = w.hostRetries
+    , host = w.host
+    , guest = w.guest
+    , remoteHostId = w.remoteHostId
+    , hostGoneArmed = w.hostGoneArmed
+    , hostGoneCheck = w.hostGoneCheck
+    }
+
+
+setupFromWork : Work -> Setup.Model
+setupFromWork w =
+    { mode = w.mode
+    , settings = w.settings
+    , onlineCode = w.onlineCode
+    , onlineStatus = w.onlineStatus
+    , connection = w.connection
+    , hostRetries = w.hostRetries
+    , host = w.host
+    , guest = w.guest
+    , remoteHostId = w.remoteHostId
+    , hostGoneArmed = w.hostGoneArmed
+    , hostGoneCheck = w.hostGoneCheck
+    }
+
+
+zip : Work -> Model
+zip w =
+    let
+        bag =
+            workBag w
+
+        screen =
+            if Screen.isSetup w.screen then
+                Screen.setup (setupFromWork w)
+
+            else if Screen.isLobby w.screen then
+                Screen.mapLobby
+                    (\_ ->
+                        { mode = w.mode
+                        , connection = w.connection
+                        , onlineCode = w.onlineCode
+                        , onlineStatus = w.onlineStatus
+                        , hostRetries = w.hostRetries
+                        , host = w.host
+                        , guest = w.guest
+                        , remoteHostId = w.remoteHostId
+                        , hostGoneArmed = w.hostGoneArmed
+                        , hostGoneCheck = w.hostGoneCheck
+                        }
+                    )
+                    w.screen
+
+            else if Screen.isTable w.screen then
+                Screen.mapTable (\t -> { t | bag = bag }) w.screen
+
+            else if Screen.isOver w.screen then
+                Screen.mapOver (\o -> { o | bag = bag }) w.screen
+
+            else
+                w.screen
+    in
+    { env =
+        { settings = w.settings
+        , seed = w.seed
+        , reducedMotion = w.reducedMotion
+        , motion = w.motion
+        }
+    , screen = screen
+    }
+
+
+withWork : (Work -> ( Work, Cmd Msg )) -> Model -> ( Model, Cmd Msg )
+withWork f model =
+    let
+        ( w2, cmd ) =
+            f (unzip model)
+    in
+    ( zip w2, cmd )
+
+
 
 -- UPDATE
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
+    withWork (updateWork msg) model
+
+
+updateWork : Msg -> Work -> ( Work, Cmd Msg )
+updateWork msg model =
     case msg of
-        SetMode mode ->
-            persist { model | mode = mode, settings = setMode mode model.settings }
+        SetupMsg setupMsg ->
+            handleSetupMsg setupMsg model
 
         SettingsLoaded value ->
             case Decode.decodeValue Settings.decoder value of
@@ -203,10 +355,10 @@ update msg model =
                         | settings = Settings.clampRoster (List.length s.players) s
                         , mode =
                             if s.mode == "online" then
-                                Online
+                                Setup.Online
 
                             else
-                                Local
+                                Setup.Local
                       }
                     , Cmd.none
                     )
@@ -216,18 +368,6 @@ update msg model =
 
         GotSeed posix ->
             ( { model | seed = Time.posixToMillis posix }, Cmd.none )
-
-        IncPlayers ->
-            persist (setCount (List.length model.settings.players + 1) model)
-
-        DecPlayers ->
-            persist (setCount (List.length model.settings.players - 1) model)
-
-        NameInput i name ->
-            persist (mapPlayer i (\p -> { p | name = String.left 12 name }) model)
-
-        ToggleCpu i ->
-            persist (mapPlayer i (\p -> { p | cpu = not p.cpu }) model)
 
         SetSpeed speed ->
             persist { model | settings = let s = model.settings in { s | speed = speed } }
@@ -254,14 +394,14 @@ update msg model =
                     Ports.settingsSave (Settings.encode next.settings)
 
                 guestAct =
-                    if isOnlineGuest model && App.isTable model.app then
+                    if isOnlineGuest model && Screen.isTable model.screen then
                         guestEmit (Protocol.Auto auto)
 
                     else
                         Cmd.none
             in
-            if App.isLocalPlay model.app && auto then
-                case App.match model.app of
+            if Screen.isLocalPlay model.screen && auto then
+                case Screen.match model.screen of
                     Just m ->
                         let
                             ( m2, cmd ) =
@@ -273,10 +413,10 @@ update msg model =
                     Nothing ->
                         ( next, Cmd.batch [ save, guestAct ] )
 
-            else if App.isHostPlay next.app then
+            else if Screen.isHostPlay next.screen then
                 -- Mirror peer DoAuto: binding/`au` changes Broadcast even when AutoKick is a no-op.
                 if auto then
-                    case App.match next.app of
+                    case Screen.match next.screen of
                         Just m ->
                             case HostTable.update HostTable.AutoKick (hostConfig next) m (hostState next) of
                                 ( _, _, [] ) ->
@@ -309,26 +449,14 @@ update msg model =
         SetSound sound ->
             persist { model | settings = let s = model.settings in { s | sound = sound } }
 
-        IncMin ->
-            persist (bumpMin 1 model)
-
-        DecMin ->
-            persist (bumpMin -1 model)
-
-        StartMatch ->
-            if model.mode /= Local then
-                ( model, Cmd.none )
-
-            else
-                beginMatch model
 
         HumanTap ->
             if isOnlineGuest model then
                 applyGuest model
                     (GuestTable.update GuestTable.HumanTap (guestConfig model) model.guest (guestState model))
 
-            else if App.isLocalPlay model.app then
-                case App.match model.app of
+            else if Screen.isLocalPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyLocal model
                             (Table.update Table.HumanTap (localConfig model) m (localState model))
@@ -336,8 +464,8 @@ update msg model =
                     Nothing ->
                         ( model, Cmd.none )
 
-            else if App.isHostPlay model.app then
-                case App.match model.app of
+            else if Screen.isHostPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyHost model
                             (HostTable.update HostTable.HumanTap (hostConfig model) m (hostState model))
@@ -352,8 +480,8 @@ update msg model =
             if sid /= model.scheduleId then
                 ( model, Cmd.none )
 
-            else if App.isLocalPlay model.app then
-                case App.match model.app of
+            else if Screen.isLocalPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyLocal model
                             (Table.update (Table.Scheduled sid) (localConfig model) m (localState model))
@@ -361,8 +489,8 @@ update msg model =
                     Nothing ->
                         ( model, Cmd.none )
 
-            else if App.isHostPlay model.app then
-                case App.match model.app of
+            else if Screen.isHostPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyHost model
                             (HostTable.update (HostTable.Scheduled sid) (hostConfig model) m (hostState model))
@@ -378,8 +506,8 @@ update msg model =
                 applyGuest model
                     (GuestTable.update (GuestTable.Clock dt) (guestConfig model) model.guest (guestState model))
 
-            else if App.isLocalPlay model.app then
-                case App.match model.app of
+            else if Screen.isLocalPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyLocal model
                             (Table.update (Table.Clock dt) (localConfig model) m (localState model))
@@ -387,8 +515,8 @@ update msg model =
                     Nothing ->
                         ( model, Cmd.none )
 
-            else if App.isHostPlay model.app then
-                case App.match model.app of
+            else if Screen.isHostPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyHost model
                             (HostTable.update (HostTable.Clock dt) (hostConfig model) m (hostState model))
@@ -401,7 +529,7 @@ update msg model =
 
         PauseMenu ->
             if isOnlineGuest model then
-                if not (App.isTable model.app) || model.guest.snap == Nothing then
+                if not (Screen.isTable model.screen) || model.guest.snap == Nothing then
                     ( model, Cmd.none )
 
                 else
@@ -409,7 +537,7 @@ update msg model =
                     , focusId (Ui.dialogSpec "pause-title").focusId
                     )
 
-            else if not (App.isTable model.app) || App.match model.app == Nothing then
+            else if not (Screen.isTable model.screen) || Screen.match model.screen == Nothing then
                 ( model, Cmd.none )
 
             else if model.paused then
@@ -417,8 +545,8 @@ update msg model =
                 , focusId (Ui.dialogSpec "pause-title").focusId
                 )
 
-            else if App.isHostPlay model.app then
-                case App.match model.app of
+            else if Screen.isHostPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         let
                             pauseSeat =
@@ -463,8 +591,8 @@ update msg model =
             if isOnlineGuest model then
                 ( { model | menuOpen = False }, guestEmit Protocol.Resume )
 
-            else if App.isLocalPlay model.app then
-                case App.match model.app of
+            else if Screen.isLocalPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyLocal { model | menuOpen = False }
                             (Table.update (Table.Resume False) (localConfig { model | menuOpen = False }) m (localState model))
@@ -473,8 +601,8 @@ update msg model =
                     Nothing ->
                         ( { model | menuOpen = False }, Cmd.none )
 
-            else if App.isHostPlay model.app then
-                case App.match model.app of
+            else if Screen.isHostPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyHost { model | menuOpen = False }
                             (HostTable.update (HostTable.Resume False)
@@ -491,12 +619,12 @@ update msg model =
                 ( { model | menuOpen = False }, Cmd.none )
 
         QuitToSetup ->
-            if model.mode == Online then
+            if model.mode == Setup.Online then
                 leaveOnline model
 
             else
                 ( { model
-                    | app = App.setup
+                    | screen = Screen.setup (setupFromWork model)
                     , paused = False
                     , menuOpen = False
                     , log = []
@@ -514,7 +642,7 @@ update msg model =
             if isOnlineGuest model then
                 ( model, guestEmit (Protocol.Pick idx) )
 
-            else if App.isLocalPlay model.app then
+            else if Screen.isLocalPlay model.screen then
                 localAnswer (PickFromTarget idx) model
 
             else
@@ -524,7 +652,7 @@ update msg model =
             if isOnlineGuest model then
                 ( model, guestEmit (Protocol.Reg idx) )
 
-            else if App.isLocalPlay model.app then
+            else if Screen.isLocalPlay model.screen then
                 localAnswer (PlayDrawn idx) model
 
             else
@@ -552,7 +680,7 @@ update msg model =
                         if a == j then
                             ( { model | swapSel = Nothing }, Cmd.none )
 
-                        else if App.isLocalPlay model.app then
+                        else if Screen.isLocalPlay model.screen then
                             localAnswer (SwapSeats a j) { model | swapSel = Nothing }
 
                         else
@@ -562,7 +690,7 @@ update msg model =
             if isOnlineGuest model then
                 ( { model | swapSel = Nothing }, guestEmit Protocol.Done )
 
-            else if App.isLocalPlay model.app then
+            else if Screen.isLocalPlay model.screen then
                 localAnswer Done { model | swapSel = Nothing }
 
             else
@@ -571,67 +699,15 @@ update msg model =
         FocusNoOp ->
             ( model, Cmd.none )
 
-        OnlineNameInput name ->
-            persist
-                { model
-                    | settings =
-                        let
-                            s =
-                                model.settings
-                        in
-                        { s | oname = String.left 12 name }
-                }
 
-        OnlineCodeInput code ->
-            ( { model | onlineCode = String.left 4 (String.toLower code) }, Cmd.none )
 
-        CreateTable ->
-            beginOnline Host model
 
-        JoinTable ->
-            let
-                code =
-                    String.toLower (String.trim model.onlineCode)
-            in
-            if String.length code /= 4 then
-                ( { model | onlineStatus = "Il codice è di 4 caratteri, lo trovi sul telefono di chi ha creato il tavolo." }, Cmd.none )
-
-            else
-                beginOnline Guest { model | onlineCode = code }
 
         LeaveTable ->
             leaveOnline model
 
-        IncOnlineCpu ->
-            if isOnlineHost model && Conn.isLobby model.connection then
-                let
-                    h =
-                        model.host
 
-                    nPeers =
-                        List.length (Conn.peers model.connection)
 
-                    cpu =
-                        min (10 - nPeers) (h.cpuFill + 1)
-                in
-                ( { model | host = { h | cpuFill = max 0 cpu } }, Cmd.none )
-
-            else
-                ( model, Cmd.none )
-
-        DecOnlineCpu ->
-            if isOnlineHost model && Conn.isLobby model.connection then
-                let
-                    h =
-                        model.host
-                in
-                ( { model | host = { h | cpuFill = max 0 (h.cpuFill - 1) } }, Cmd.none )
-
-            else
-                ( model, Cmd.none )
-
-        StartOnlineMatch ->
-            beginOnlineMatch model
 
         RematchOnline ->
             rematchOnline model
@@ -705,8 +781,8 @@ update msg model =
             ( model, Cmd.none )
 
         FxClear gen ->
-            if App.isLocalPlay model.app then
-                case App.match model.app of
+            if Screen.isLocalPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyLocal model
                             (Table.update (Table.ClearFx gen) (localConfig model) m (localState model))
@@ -718,8 +794,8 @@ update msg model =
                         else
                             ( { model | fxOverlay = Fx.emptyOverlay }, Cmd.none )
 
-            else if App.isHostPlay model.app then
-                case App.match model.app of
+            else if Screen.isHostPlay model.screen then
+                case Screen.match model.screen of
                     Just m ->
                         applyHost model
                             (HostTable.update (HostTable.ClearFx gen) (hostConfig model) m (hostState model))
@@ -746,10 +822,140 @@ update msg model =
 
 
 
+handleSetupMsg : Setup.Msg -> Work -> ( Work, Cmd Msg )
+handleSetupMsg setupMsg model =
+    let
+        setup0 =
+            setupFromWork model
+
+        ( setup1, intent ) =
+            Setup.update setupMsg setup0
+
+        model1 =
+            { model
+                | mode = setup1.mode
+                , settings = setup1.settings
+                , onlineCode = setup1.onlineCode
+                , onlineStatus = setup1.onlineStatus
+                , connection = setup1.connection
+                , hostRetries = setup1.hostRetries
+                , host = setup1.host
+                , guest = setup1.guest
+                , remoteHostId = setup1.remoteHostId
+                , hostGoneArmed = setup1.hostGoneArmed
+                , hostGoneCheck = setup1.hostGoneCheck
+                , screen = Screen.setup setup1
+            }
+    in
+    case intent of
+        Setup.NoIntent ->
+            case setupMsg of
+                Setup.SetSpeed _ ->
+                    persist model1
+
+                Setup.SetTk _ ->
+                    persist model1
+
+                Setup.SetAuto _ ->
+                    persist model1
+
+                Setup.SetSound _ ->
+                    persist model1
+
+                Setup.SetMode _ ->
+                    persist model1
+
+                Setup.IncPlayers ->
+                    persist model1
+
+                Setup.DecPlayers ->
+                    persist model1
+
+                Setup.NameInput _ _ ->
+                    persist model1
+
+                Setup.ToggleCpu _ ->
+                    persist model1
+
+                Setup.IncMin ->
+                    persist model1
+
+                Setup.DecMin ->
+                    persist model1
+
+                Setup.OnlineNameInput _ ->
+                    persist model1
+
+                Setup.IncOnlineCpu ->
+                    if isOnlineHost model1 && Conn.isLobby model1.connection then
+                        let
+                            h =
+                                model1.host
+
+                            nPeers =
+                                List.length (Conn.peers model1.connection)
+
+                            cpu =
+                                min (10 - nPeers) (h.cpuFill + 1)
+
+                            host =
+                                { h | cpuFill = max 0 cpu }
+                        in
+                        ( { model1 | host = host, screen = Screen.setup { setup1 | host = host } }, Cmd.none )
+
+                    else
+                        ( model1, Cmd.none )
+
+                Setup.DecOnlineCpu ->
+                    if isOnlineHost model1 && Conn.isLobby model1.connection then
+                        let
+                            h =
+                                model1.host
+
+                            host =
+                                { h | cpuFill = max 0 (h.cpuFill - 1) }
+                        in
+                        ( { model1 | host = host, screen = Screen.setup { setup1 | host = host } }, Cmd.none )
+
+                    else
+                        ( model1, Cmd.none )
+
+                _ ->
+                    ( model1, Cmd.none )
+
+        Setup.RequestStartLocal ->
+            if model1.mode /= Setup.Local then
+                ( model1, Cmd.none )
+
+            else
+                beginMatch model1
+
+        Setup.RequestCreateTable ->
+            beginOnline Host model1
+
+        Setup.RequestJoinTable ->
+            let
+                code =
+                    String.toLower (String.trim model1.onlineCode)
+            in
+            if String.length code /= 4 then
+                ( { model1 | onlineStatus = "Il codice è di 4 caratteri, lo trovi sul telefono di chi ha creato il tavolo." }, Cmd.none )
+
+            else
+                beginOnline Guest { model1 | onlineCode = code }
+
+        Setup.RequestLeaveTable ->
+            leaveOnline model1
+
+        Setup.RequestStartOnlineMatch ->
+            beginOnlineMatch model1
+
+
+
 -- MATCH FLOW
 
 
-beginMatch : Model -> ( Model, Cmd Msg )
+beginMatch : Work -> ( Work, Cmd Msg )
 beginMatch model =
     let
         ( m0, st, effects ) =
@@ -758,7 +964,7 @@ beginMatch model =
     applyLocalEnter { model | menuOpen = False } ( m0, st, effects )
 
 
-localConfig : Model -> Table.Config
+localConfig : Work -> Table.Config
 localConfig model =
     { settings = model.settings
     , menuOpen = model.menuOpen
@@ -769,7 +975,7 @@ localConfig model =
     }
 
 
-localState : Model -> Table.State
+localState : Work -> Table.State
 localState model =
     { paused = model.paused
     , tLeft = model.tLeft
@@ -785,9 +991,9 @@ localState model =
     }
 
 
-localAnswer : Answer -> Model -> ( Model, Cmd Msg )
+localAnswer : Answer -> Work -> ( Work, Cmd Msg )
 localAnswer ans model =
-    case App.match model.app of
+    case Screen.match model.screen of
         Just m ->
             applyLocal model
                 (Table.update (Table.Answer ans) (localConfig model) m (localState model))
@@ -796,31 +1002,31 @@ localAnswer ans model =
             ( model, Cmd.none )
 
 
-applyLocalEnter : Model -> ( Match.Match, Table.State, List Table.Effect ) -> ( Model, Cmd Msg )
+applyLocalEnter : Work -> ( Match.Match, Table.State, List Table.Effect ) -> ( Work, Cmd Msg )
 applyLocalEnter model ( m, st, effects ) =
     applyLocalWith
-        (\app -> App.enterLocal m app |> Maybe.withDefault app)
+        (\scr -> Screen.enterLocal m (workBag model) scr |> Maybe.withDefault scr)
         model
         ( m, st, effects )
 
 
-applyLocal : Model -> ( Match.Match, Table.State, List Table.Effect ) -> ( Model, Cmd Msg )
+applyLocal : Work -> ( Match.Match, Table.State, List Table.Effect ) -> ( Work, Cmd Msg )
 applyLocal model ( m, st, effects ) =
     applyLocalWith
-        (\app -> App.syncMatch m app |> Maybe.withDefault (App.putMatch m app))
+        (\app -> Screen.syncMatch m app |> Maybe.withDefault (Screen.putMatch m app))
         model
         ( m, st, effects )
 
 
 applyLocalWith :
-    (App.App -> App.App)
-    -> Model
+    (Screen.Screen -> Screen.Screen)
+    -> Work
     -> ( Match.Match, Table.State, List Table.Effect )
-    -> ( Model, Cmd Msg )
+    -> ( Work, Cmd Msg )
 applyLocalWith putApp model ( m, st, effects ) =
     let
         prevPrompt =
-            App.match model.app
+            Screen.match model.screen
                 |> Maybe.andThen Match.prompt
 
         promptAppeared =
@@ -849,7 +1055,7 @@ applyLocalWith putApp model ( m, st, effects ) =
                             ms
                    )
                 |> (\ms ->
-                        if promptAppeared || (over && not (App.isOver model.app)) then
+                        if promptAppeared || (over && not (Screen.isOver model.screen)) then
                             animateModal ms
 
                         else
@@ -858,7 +1064,7 @@ applyLocalWith putApp model ( m, st, effects ) =
 
         next =
             { model
-                | app = putApp model.app
+                | screen = putApp model.screen
                 , paused = st.paused
                 , tLeft = st.tLeft
                 , scheduleId = st.scheduleId
@@ -900,7 +1106,7 @@ mapLocalEffects effects =
         |> Cmd.batch
 
 
-hostConfig : Model -> HostTable.Config
+hostConfig : Work -> HostTable.Config
 hostConfig model =
     { settings = model.settings
     , menuOpen = model.menuOpen
@@ -909,7 +1115,7 @@ hostConfig model =
     }
 
 
-hostState : Model -> HostTable.State
+hostState : Work -> HostTable.State
 hostState model =
     { paused = model.paused
     , tLeft = model.tLeft
@@ -930,9 +1136,9 @@ hostState model =
     }
 
 
-hostAnswer : Answer -> Model -> ( Model, Cmd Msg )
+hostAnswer : Answer -> Work -> ( Work, Cmd Msg )
 hostAnswer ans model =
-    case App.match model.app of
+    case Screen.match model.screen of
         Just m ->
             applyHost model
                 (HostTable.update (HostTable.Answer ans) (hostConfig model) m (hostState model))
@@ -941,39 +1147,39 @@ hostAnswer ans model =
             ( model, Cmd.none )
 
 
-applyHostEnter : Model -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Model, Cmd Msg )
+applyHostEnter : Work -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Work, Cmd Msg )
 applyHostEnter model result =
     applyHostWith
-        (\app m -> App.enterHost m app |> Maybe.withDefault app)
+        (\scr m -> Screen.enterHost m (workBag model) scr |> Maybe.withDefault scr)
         model
         result
 
 
-applyHostRematch : Model -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Model, Cmd Msg )
+applyHostRematch : Work -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Work, Cmd Msg )
 applyHostRematch model result =
     applyHostWith
-        (\app m -> App.rematchHost m app |> Maybe.withDefault app)
+        (\scr m -> Screen.rematchHost m (workBag model) scr |> Maybe.withDefault scr)
         model
         result
 
 
-applyHost : Model -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Model, Cmd Msg )
+applyHost : Work -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Work, Cmd Msg )
 applyHost model result =
     applyHostWith
-        (\app m -> App.syncMatch m app |> Maybe.withDefault (App.putMatch m app))
+        (\app m -> Screen.syncMatch m app |> Maybe.withDefault (Screen.putMatch m app))
         model
         result
 
 
 applyHostWith :
-    (App.App -> Match.Match -> App.App)
-    -> Model
+    (Screen.Screen -> Match.Match -> Screen.Screen)
+    -> Work
     -> ( Match.Match, HostTable.State, List HostTable.Effect )
-    -> ( Model, Cmd Msg )
+    -> ( Work, Cmd Msg )
 applyHostWith putApp model ( m, st, effects ) =
     let
         prevPrompt =
-            App.match model.app
+            Screen.match model.screen
                 |> Maybe.andThen Match.prompt
 
         promptAppeared =
@@ -1002,7 +1208,7 @@ applyHostWith putApp model ( m, st, effects ) =
                             ms
                    )
                 |> (\ms ->
-                        if promptAppeared || (over && not (App.isOver model.app)) then
+                        if promptAppeared || (over && not (Screen.isOver model.screen)) then
                             animateModal ms
 
                         else
@@ -1014,7 +1220,7 @@ applyHostWith putApp model ( m, st, effects ) =
 
         next =
             { model
-                | app = putApp model.app m
+                | screen = putApp model.screen m
                 , paused = st.paused
                 , tLeft = st.tLeft
                 , scheduleId = st.scheduleId
@@ -1040,7 +1246,7 @@ applyHostWith putApp model ( m, st, effects ) =
     mapHostEffects next effects
 
 
-mapHostEffects : Model -> List HostTable.Effect -> ( Model, Cmd Msg )
+mapHostEffects : Work -> List HostTable.Effect -> ( Work, Cmd Msg )
 mapHostEffects model effects =
     let
         foldEffect e ( mAcc, cmds ) =
@@ -1072,7 +1278,7 @@ mapHostEffects model effects =
     ( finalModel, Cmd.batch (List.reverse cmdList) )
 
 
-guestConfig : Model -> GuestTable.Config
+guestConfig : Work -> GuestTable.Config
 guestConfig model =
     { settings = model.settings
     , menuOpen = model.menuOpen
@@ -1080,7 +1286,7 @@ guestConfig model =
     }
 
 
-guestState : Model -> GuestTable.State
+guestState : Work -> GuestTable.State
 guestState model =
     { fxOverlay = model.fxOverlay
     , fxGen = model.fxGen
@@ -1093,7 +1299,7 @@ guestState model =
     }
 
 
-applyGuest : Model -> ( Guest.GuestState, GuestTable.State, List GuestTable.Effect ) -> ( Model, Cmd Msg )
+applyGuest : Work -> ( Guest.GuestState, GuestTable.State, List GuestTable.Effect ) -> ( Work, Cmd Msg )
 applyGuest model ( g, st, effects ) =
     let
         prevSnap =
@@ -1202,14 +1408,14 @@ schedule sid ms =
 -- ONLINE TABLE (2a lobby + 2b Host authority)
 
 
-isOnlineHost : Model -> Bool
+isOnlineHost : Work -> Bool
 isOnlineHost model =
-    model.mode == Online && Conn.role model.connection == Just Host
+    model.mode == Setup.Online && Conn.role model.connection == Just Host
 
 
-isOnlineGuest : Model -> Bool
+isOnlineGuest : Work -> Bool
 isOnlineGuest model =
-    model.mode == Online && Conn.role model.connection == Just Guest
+    model.mode == Setup.Online && Conn.role model.connection == Just Guest
 
 
 guestEmit : Protocol.Action -> Cmd Msg
@@ -1217,7 +1423,7 @@ guestEmit act =
     Ports.peerCmd (Guest.encodeEmitAct act)
 
 
-seatIsAuto : Model -> Int -> Bool
+seatIsAuto : Work -> Int -> Bool
 seatIsAuto model i =
     if isOnlineHost model then
         model.host.bindings
@@ -1230,7 +1436,7 @@ seatIsAuto model i =
         model.settings.auto
 
 
-setHostSeatAuto : Bool -> Model -> Model
+setHostSeatAuto : Bool -> Work -> Work
 setHostSeatAuto on model =
     let
         h =
@@ -1289,12 +1495,12 @@ randomCode seed0 =
     List.foldl step ( "", abs seed0 + 1 ) (List.range 1 4)
 
 
-onlineDisplayName : Model -> String
+onlineDisplayName : Work -> String
 onlineDisplayName model =
     Conn.trimDisplayName model.settings.oname
 
 
-beginOnline : Role -> Model -> ( Model, Cmd Msg )
+beginOnline : Role -> Work -> ( Work, Cmd Msg )
 beginOnline role model =
     let
         name =
@@ -1351,7 +1557,7 @@ beginOnline role model =
             ( { model | onlineStatus = "Non riesco a collegarmi, riprova." }, Cmd.none )
 
 
-leaveOnline : Model -> ( Model, Cmd Msg )
+leaveOnline : Work -> ( Work, Cmd Msg )
 leaveOnline model =
     let
         afterLeave =
@@ -1379,7 +1585,7 @@ leaveOnline model =
         , hostRetries = 0
         , host = Host.init
         , guest = Guest.init
-        , app = App.setup
+        , screen = Screen.setup (setupFromWork model)
         , paused = False
         , menuOpen = False
         , scheduleId = model.scheduleId + 1
@@ -1391,7 +1597,7 @@ leaveOnline model =
     )
 
 
-beginOnlineMatch : Model -> ( Model, Cmd Msg )
+beginOnlineMatch : Work -> ( Work, Cmd Msg )
 beginOnlineMatch model =
     if not (isOnlineHost model && Conn.isLobby model.connection) then
         ( model, Cmd.none )
@@ -1456,9 +1662,9 @@ beginOnlineMatch model =
                     applyHostEnter base result
 
 
-rematchOnline : Model -> ( Model, Cmd Msg )
+rematchOnline : Work -> ( Work, Cmd Msg )
 rematchOnline model =
-    case ( isOnlineHost model, App.match model.app ) of
+    case ( isOnlineHost model, Screen.match model.screen ) of
         ( True, Just m ) ->
             let
                 present =
@@ -1500,9 +1706,9 @@ rematchOnline model =
             ( model, Cmd.none )
 
 
-broadcastHost : Model -> ( Model, Cmd Msg )
+broadcastHost : Work -> ( Work, Cmd Msg )
 broadcastHost model =
-    case ( isOnlineHost model, App.match model.app ) of
+    case ( isOnlineHost model, Screen.match model.screen ) of
         ( True, Just m ) ->
             let
                 h =
@@ -1549,7 +1755,7 @@ broadcastHost model =
             ( model, Cmd.none )
 
 
-markHostSent : Float -> Model -> Model
+markHostSent : Float -> Work -> Work
 markHostSent nowMs model =
     let
         h =
@@ -1558,9 +1764,9 @@ markHostSent nowMs model =
     { model | host = { h | lastSent = nowMs } }
 
 
-hostHeartbeat : Float -> Model -> ( Model, Cmd Msg )
+hostHeartbeat : Float -> Work -> ( Work, Cmd Msg )
 hostHeartbeat nowMs model =
-    if isOnlineHost model && App.match model.app /= Nothing then
+    if isOnlineHost model && Screen.match model.screen /= Nothing then
         if model.host.lastSent == 0 || nowMs - model.host.lastSent > 900 then
             broadcastHost model
 
@@ -1571,7 +1777,7 @@ hostHeartbeat nowMs model =
         ( model, Cmd.none )
 
 
-handlePeerMsg : Decode.Value -> Model -> ( Model, Cmd Msg )
+handlePeerMsg : Decode.Value -> Work -> ( Work, Cmd Msg )
 handlePeerMsg value model =
     case Decode.decodeValue (Decode.field "t" Decode.string) value of
         Ok "act" ->
@@ -1661,7 +1867,7 @@ handlePeerMsg value model =
                             ( model, Cmd.none )
 
 
-handleGuestSt : Decode.Value -> Model -> ( Model, Cmd Msg )
+handleGuestSt : Decode.Value -> Work -> ( Work, Cmd Msg )
 handleGuestSt value model =
     case Decode.decodeValue Guest.decodeStMsg value of
         Err _ ->
@@ -1703,7 +1909,7 @@ handleGuestSt value model =
                             base =
                                 { model
                                     | connection = conn1
-                                    , app = App.syncGuest msg.snap model.app |> Maybe.withDefault model.app
+                                    , screen = Screen.syncGuest msg.snap (workBag model) model.screen |> Maybe.withDefault model.screen
                                     , onlineStatus = ""
                                 }
 
@@ -1713,7 +1919,7 @@ handleGuestSt value model =
                         ( m2, cmd )
 
 
-guestTableClosed : String -> Model -> ( Model, Cmd Msg )
+guestTableClosed : String -> Work -> ( Work, Cmd Msg )
 guestTableClosed status model =
     let
         clearWatch m =
@@ -1730,7 +1936,7 @@ guestTableClosed status model =
                     | connection = gone
                     , onlineStatus = status
                     , guest = Guest.init
-                    , app = App.setup
+                    , screen = Screen.setup (setupFromWork model)
                     , paused = False
                     , menuOpen = False
                     , scheduleId = model.scheduleId + 1
@@ -1747,7 +1953,7 @@ guestTableClosed status model =
                             | connection = gone
                             , onlineStatus = status
                             , guest = Guest.init
-                            , app = App.setup
+                            , screen = Screen.setup (setupFromWork model)
                             , paused = False
                             , menuOpen = False
                             , scheduleId = model.scheduleId + 1
@@ -1761,14 +1967,14 @@ guestTableClosed status model =
                         { model
                             | onlineStatus = status
                             , guest = Guest.init
-                            , app = App.setup
+                            , screen = Screen.setup (setupFromWork model)
                             , menuOpen = False
                         }
                     , Cmd.none
                     )
 
 
-handlePeersWire : Decode.Value -> Model -> ( Model, Cmd Msg )
+handlePeersWire : Decode.Value -> Work -> ( Work, Cmd Msg )
 handlePeersWire value model =
     case Decode.decodeValue Host.decodePeersDelta value of
         Err _ ->
@@ -1813,7 +2019,7 @@ handlePeersWire value model =
 
 {-| Guest: 5s debounce after peer list loses remote host → HostDeparted.
 -}
-syncHostWatch : Model -> List Conn.PeerInfo -> ( Model, Cmd Msg )
+syncHostWatch : Work -> List Conn.PeerInfo -> ( Work, Cmd Msg )
 syncHostWatch model peers =
     if not (isOnlineGuest model) then
         ( model, Cmd.none )
@@ -1847,9 +2053,9 @@ syncHostWatch model peers =
         ( model, Cmd.none )
 
 
-applyHostPresence : List String -> List { peer : String, name : String, sameTab : Bool } -> Model -> ( Model, Cmd Msg )
+applyHostPresence : List String -> List { peer : String, name : String, sameTab : Bool } -> Work -> ( Work, Cmd Msg )
 applyHostPresence left rejoining model =
-    case App.match model.app of
+    case Screen.match model.screen of
         Nothing ->
             ( model, Cmd.none )
 
@@ -1940,9 +2146,9 @@ applyHostPresence left rejoining model =
                 ( next, Cmd.none )
 
 
-handleHostAct : String -> Protocol.Action -> Model -> ( Model, Cmd Msg )
+handleHostAct : String -> Protocol.Action -> Work -> ( Work, Cmd Msg )
 handleHostAct peer action model =
-    case App.match model.app of
+    case Screen.match model.screen of
         Nothing ->
             ( model, Cmd.none )
 
@@ -2052,7 +2258,7 @@ handleHostAct peer action model =
                                 broadcastHost logged
 
 
-handleJoinFailed : String -> Model -> ( Model, Cmd Msg )
+handleJoinFailed : String -> Work -> ( Work, Cmd Msg )
 handleJoinFailed err model =
     case ( Conn.role model.connection, err ) of
         ( Just Host, "taken" ) ->
@@ -2090,7 +2296,7 @@ handleJoinFailed err model =
             resetJoin model "Non riesco a collegarmi. Controlla la connessione e riprova; se sei su rete mobile, prova col Wi-Fi."
 
 
-resetJoin : Model -> String -> ( Model, Cmd Msg )
+resetJoin : Work -> String -> ( Work, Cmd Msg )
 resetJoin model status =
     ( { model
         | connection = Conn.idle
@@ -2101,30 +2307,30 @@ resetJoin model status =
     )
 
 
-persist : Model -> ( Model, Cmd Msg )
+persist : Work -> ( Work, Cmd Msg )
 persist model =
     ( model, Ports.settingsSave (Settings.encode model.settings) )
 
 
-setMode : Mode -> Settings -> Settings
-setMode mode s =
+settingsMode : Setup.Mode -> Settings -> Settings
+settingsMode mode s =
     { s
         | mode =
             case mode of
-                Local ->
+                Setup.Local ->
                     "local"
 
-                Online ->
+                Setup.Online ->
                     "online"
     }
 
 
-setCount : Int -> Model -> Model
+setCount : Int -> Work -> Work
 setCount n model =
     { model | settings = Settings.clampRoster n model.settings }
 
 
-mapPlayer : Int -> (Settings.PlayerSetup -> Settings.PlayerSetup) -> Model -> Model
+mapPlayer : Int -> (Settings.PlayerSetup -> Settings.PlayerSetup) -> Work -> Work
 mapPlayer i f model =
     let
         s =
@@ -2144,7 +2350,7 @@ mapPlayer i f model =
     { model | settings = { s | players = players } }
 
 
-bumpMin : Int -> Model -> Model
+bumpMin : Int -> Work -> Work
 bumpMin delta model =
     let
         s =
@@ -2189,7 +2395,7 @@ focusId id =
     Task.attempt (\_ -> FocusNoOp) (Dom.focus id)
 
 
-withFocus : String -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+withFocus : String -> ( Work, Cmd Msg ) -> ( Work, Cmd Msg )
 withFocus id ( model, cmd ) =
     ( model, Cmd.batch [ cmd, focusId id ] )
 
@@ -2199,16 +2405,21 @@ withFocus id ( model, cmd ) =
 
 subscriptions : Model -> Sub Msg
 subscriptions model =
+    subscriptionsWork (unzip model)
+
+
+subscriptionsWork : Work -> Sub Msg
+subscriptionsWork model =
     Sub.batch
         [ Ports.peerSub PeerMsg
         , Ports.mediaSub (\_ -> MediaIgnored)
         , Ports.settingsLoaded SettingsLoaded
-        , if App.isTable model.app || model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
+        , if Screen.isTable model.screen || model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
             Browser.Events.onAnimationFrameDelta Clock
 
           else
             Sub.none
-        , if isOnlineHost model && App.match model.app /= Nothing then
+        , if isOnlineHost model && Screen.match model.screen /= Nothing then
             Time.every 1000 HostHeartbeat
 
           else
@@ -2220,63 +2431,7 @@ subscriptions model =
 -- VIEW
 
 
-setupMode : Mode -> Setup.Mode
-setupMode mode =
-    case mode of
-        Local ->
-            Setup.Local
-
-        Online ->
-            Setup.Online
-
-
-fromSetupMode : Setup.Mode -> Mode
-fromSetupMode mode =
-    case mode of
-        Setup.Local ->
-            Local
-
-        Setup.Online ->
-            Online
-
-
-setupConfig : Setup.Config Msg
-setupConfig =
-    { setMode = \m -> SetMode (fromSetupMode m)
-    , incPlayers = IncPlayers
-    , decPlayers = DecPlayers
-    , nameInput = NameInput
-    , toggleCpu = ToggleCpu
-    , setSpeed = SetSpeed
-    , setTk = SetTk
-    , setAuto = SetAuto
-    , setSound = SetSound
-    , incMin = IncMin
-    , decMin = DecMin
-    , startMatch = StartMatch
-    , onlineNameInput = OnlineNameInput
-    , onlineCodeInput = OnlineCodeInput
-    , createTable = CreateTable
-    , joinTable = JoinTable
-    , leaveTable = LeaveTable
-    , incOnlineCpu = IncOnlineCpu
-    , decOnlineCpu = DecOnlineCpu
-    , startOnlineMatch = StartOnlineMatch
-    }
-
-
-setupState : Model -> Setup.State
-setupState model =
-    { mode = setupMode model.mode
-    , settings = model.settings
-    , onlineCode = model.onlineCode
-    , onlineStatus = model.onlineStatus
-    , connection = model.connection
-    , hostCpuFill = model.host.cpuFill
-    }
-
-
-tableRole : Model -> TableView.Role
+tableRole : Work -> TableView.Role
 tableRole model =
     if isOnlineHost model then
         TableView.Host
@@ -2285,7 +2440,7 @@ tableRole model =
         TableView.Local
 
 
-tableChrome : Model -> TableView.Chrome
+tableChrome : Work -> TableView.Chrome
 tableChrome model =
     { paused = model.paused
     , menuOpen = model.menuOpen
@@ -2299,17 +2454,17 @@ tableChrome model =
     , reducedMotion = model.reducedMotion
     , settings = model.settings
     , role = tableRole model
-    , mode = setupMode model.mode
+    , mode = model.mode
     }
 
 
-tableConfig : Model -> TableView.Config Msg
+tableConfig : Work -> TableView.Config Msg
 tableConfig model =
     { humanTap = HumanTap
     , pauseMenu = PauseMenu
     , resume = Resume
     , quitOrLeave =
-        if model.mode == Online then
+        if model.mode == Setup.Online then
             LeaveTable
 
         else
@@ -2342,7 +2497,7 @@ guestTableConfig =
     }
 
 
-guestTableState : Model -> Protocol.Snapshot -> GuestTableView.State
+guestTableState : Work -> Protocol.Snapshot -> GuestTableView.State
 guestTableState model snap =
     { snap = snap
     , chrome =
@@ -2366,11 +2521,11 @@ guestTableState model snap =
     }
 
 
-overMatchConfig : Model -> Over.MatchConfig Msg
+overMatchConfig : Work -> Over.MatchConfig Msg
 overMatchConfig model =
     { rematch = RematchOnline
     , quitOrLeave =
-        if model.mode == Online then
+        if model.mode == Setup.Online then
             LeaveTable
 
         else
@@ -2379,12 +2534,12 @@ overMatchConfig model =
     }
 
 
-overMatchState : Model -> Over.MatchState
+overMatchState : Work -> Over.MatchState
 overMatchState model =
     { winnerName = model.winnerName
-    , match = App.match model.app
+    , match = Screen.match model.screen
     , isHost = isOnlineHost model
-    , mode = setupMode model.mode
+    , mode = model.mode
     , fxOverlay = model.fxOverlay
     , motion = model.motion
     , reducedMotion = model.reducedMotion
@@ -2399,11 +2554,11 @@ overGuestConfig =
     }
 
 
-overGuestState : Model -> Over.GuestState
+overGuestState : Work -> Over.GuestState
 overGuestState model =
     let
         snap =
-            case App.snapshot model.app of
+            case Screen.snapshot model.screen of
                 Just s ->
                     Just s
 
@@ -2461,20 +2616,28 @@ overGuestState model =
 
 view : Model -> Html Msg
 view model =
-    if App.isSetup model.app then
-        Setup.view setupConfig (setupState model)
+    viewWork (unzip model)
 
-    else if App.isTable model.app then
+
+viewWork : Work -> Html Msg
+viewWork model =
+    if Screen.isSetup model.screen then
+        Setup.view SetupMsg (setupFromWork model)
+
+    else if Screen.isLobby model.screen then
+        Setup.view SetupMsg (setupFromWork model)
+
+    else if Screen.isTable model.screen then
         if isOnlineGuest model then
-            case App.snapshot model.app of
+            case Screen.snapshot model.screen of
                 Just snap ->
                     GuestTableView.view guestTableConfig (guestTableState model snap)
 
                 Nothing ->
-                    Setup.view setupConfig (setupState model)
+                    Setup.view SetupMsg (setupFromWork model)
 
         else
-            case App.match model.app of
+            case Screen.match model.screen of
                 Just m ->
                     TableView.view (tableConfig model) { match = m, chrome = tableChrome model }
 

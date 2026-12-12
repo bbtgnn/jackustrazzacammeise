@@ -17,7 +17,7 @@ import Html.Attributes as Attr
 import Html.Events as Events
 import Local.Fx as Fx
 import Local.Settings exposing (Speed)
-import View.Setup as Setup
+import Page.Setup as Setup
 import View.Shared as Shared
 
 
