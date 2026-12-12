@@ -59,7 +59,7 @@ handlePeer cfg settings seed hostGoneMsg value guest0 =
                     applyPeerOut settings
                         seed
                         guest0
-                        (OnlinePresence.handlePeer OnlinePresence.AtGuestTable
+                        (OnlinePresence.handleGuestPeer
                             (peerCtx settings seed hostGoneMsg)
                             (OnlinePresence.WireEvent event)
                             guest0.presence
@@ -121,7 +121,7 @@ handlePeersWire settings seed hostGoneMsg value guest0 =
                     applyPeerOut settings
                         seed
                         guest0
-                        (OnlinePresence.handlePeer OnlinePresence.AtGuestTable
+                        (OnlinePresence.handleGuestPeer
                             (peerCtx settings seed hostGoneMsg)
                             (OnlinePresence.WireEvent (PeersChanged list))
                             guest0.presence
@@ -134,7 +134,7 @@ handlePeersWire settings seed hostGoneMsg value guest0 =
             applyPeerOut settings
                 seed
                 guest0
-                (OnlinePresence.handlePeer OnlinePresence.AtGuestTable
+                (OnlinePresence.handleGuestPeer
                     (peerCtx settings seed hostGoneMsg)
                     (OnlinePresence.PeersDelta delta.peers)
                     guest0.presence
@@ -149,35 +149,23 @@ peerCtx settings seed hostGoneMsg =
     }
 
 
-applyPeerOut : Settings -> Int -> GuestTable.Model -> OnlinePresence.PeerOut msg -> Outcome msg
+applyPeerOut : Settings -> Int -> GuestTable.Model -> OnlinePresence.PeerOut OnlinePresence.GuestIntent msg -> Outcome msg
 applyPeerOut settings seed guest0 out =
     let
         guest1 =
             { guest0 | presence = out.presence }
     in
     case out.intent of
-        OnlinePresence.Continue ->
+        OnlinePresence.GuestContinue ->
             Stay guest1 Cmd.none out.cmd
 
-        OnlinePresence.RequestPublishPresence ->
+        OnlinePresence.GuestPublishPresence ->
             Stay guest1
                 (Task.perform (\p -> GuestTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now)
                 out.cmd
 
         OnlinePresence.ReturnToLobby status ->
             BackToLobby (closedLobby settings seed guest1 status)
-
-        OnlinePresence.ResetLobbySeats ->
-            stay guest1 Cmd.none
-
-        OnlinePresence.LobbyClosed ->
-            stay guest1 Cmd.none
-
-        OnlinePresence.ApplyMatchPresence ->
-            Stay guest1 Cmd.none out.cmd
-
-        OnlinePresence.RetryJoin _ ->
-            stay guest1 Cmd.none
 
 
 checkHostGone : Settings -> Int -> Int -> GuestTable.Model -> Outcome msg

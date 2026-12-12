@@ -1,18 +1,21 @@
 module Online.Presence exposing
     ( GoneCheck(..)
+    , GuestIntent(..)
+    , HostIntent(..)
     , LeaveOp(..)
+    , LobbyIntent(..)
     , PeerCtx
     , PeerInput(..)
-    , PeerIntent(..)
     , PeerOut
-    , PeerSite(..)
     , Presence
     , applyLocalLeave
     , checkGone
     , clearWatch
     , encodeLeave
     , encodeLeaveAfterClosed
-    , handlePeer
+    , handleGuestPeer
+    , handleHostPeer
+    , handleLobbyPeer
     , idle
     , leaveCmds
     , leaveOp
@@ -23,7 +26,8 @@ module Online.Presence exposing
 {-| Online table-room presence record + peer/leave policy.
 
 Peer-event handling and leave wire ops live here; Lobby / HostLink / GuestLink
-are thin adapters. Distinct from `Domain.Deal` / `Copy` and `Online.Connection`.
+are thin adapters that consume site-narrow intents. Distinct from
+`Domain.Deal` / `Copy` and `Online.Connection`.
 
 -}
 
@@ -154,7 +158,7 @@ applyLocalLeave presence =
 -- PEER HANDLER
 
 
-{-| Where the peer event is handled — parameterises Leave / Peers / JoinFailed policy.
+{-| Where the peer event is handled — private; public API is site entry points.
 -}
 type PeerSite
     = AtLobby
@@ -176,32 +180,160 @@ type PeerInput
     | PeersDelta (List Conn.PeerInfo)
 
 
-type PeerIntent
-    = Continue
+{-| Site-narrow intents — unique constructors (Elm module rule); Continue/Publish/RetryJoin prefixed.
+-}
+type LobbyIntent
+    = LobbyContinue
     | ResetLobbySeats
     | LobbyClosed
+    | LobbyPublishPresence
+    | LobbyRetryJoin { code : String, name : String }
+
+
+type HostIntent
+    = HostContinue
     | ApplyMatchPresence
-    | RequestPublishPresence
-    | RetryJoin { code : String, name : String }
+    | HostPublishPresence
+    | HostRetryJoin { code : String, name : String }
+
+
+type GuestIntent
+    = GuestContinue
+    | GuestPublishPresence
     | ReturnToLobby String
 
 
-type alias PeerOut msg =
+type alias PeerOut intent msg =
     { presence : Presence
     , seed : Int
     , cmd : Cmd msg
-    , intent : PeerIntent
+    , intent : intent
     }
 
 
-stay : Presence -> Int -> PeerOut msg
+{-| Full lattice used only inside Presence; narrowed at the three public entry points.
+-}
+type RawIntent
+    = Continue
+    | ResetLobbySeats_
+    | LobbyClosed_
+    | ApplyMatchPresence_
+    | RequestPublishPresence
+    | RetryJoin { code : String, name : String }
+    | ReturnToLobby_ String
+
+
+type alias RawOut msg =
+    PeerOut RawIntent msg
+
+
+stay : Presence -> Int -> RawOut msg
 stay presence seed =
     { presence = presence, seed = seed, cmd = Cmd.none, intent = Continue }
 
 
+handleLobbyPeer : PeerCtx msg -> PeerInput -> Presence -> PeerOut LobbyIntent msg
+handleLobbyPeer ctx input presence =
+    mapOut toLobbyIntent (handlePeer AtLobby ctx input presence)
+
+
+handleHostPeer : PeerCtx msg -> PeerInput -> Presence -> PeerOut HostIntent msg
+handleHostPeer ctx input presence =
+    mapOut toHostIntent (handlePeer AtHostTable ctx input presence)
+
+
+handleGuestPeer : PeerCtx msg -> PeerInput -> Presence -> PeerOut GuestIntent msg
+handleGuestPeer ctx input presence =
+    mapOut toGuestIntent (handlePeer AtGuestTable ctx input presence)
+
+
+mapOut : (a -> b) -> PeerOut a msg -> PeerOut b msg
+mapOut f out =
+    { presence = out.presence
+    , seed = out.seed
+    , cmd = out.cmd
+    , intent = f out.intent
+    }
+
+
+toLobbyIntent : RawIntent -> LobbyIntent
+toLobbyIntent raw =
+    case raw of
+        Continue ->
+            LobbyContinue
+
+        ResetLobbySeats_ ->
+            ResetLobbySeats
+
+        LobbyClosed_ ->
+            LobbyClosed
+
+        RequestPublishPresence ->
+            LobbyPublishPresence
+
+        RetryJoin r ->
+            LobbyRetryJoin r
+
+        ApplyMatchPresence_ ->
+            LobbyContinue
+
+        ReturnToLobby_ _ ->
+            LobbyContinue
+
+
+toHostIntent : RawIntent -> HostIntent
+toHostIntent raw =
+    case raw of
+        Continue ->
+            HostContinue
+
+        ApplyMatchPresence_ ->
+            ApplyMatchPresence
+
+        RequestPublishPresence ->
+            HostPublishPresence
+
+        RetryJoin r ->
+            HostRetryJoin r
+
+        ResetLobbySeats_ ->
+            HostContinue
+
+        LobbyClosed_ ->
+            HostContinue
+
+        ReturnToLobby_ _ ->
+            HostContinue
+
+
+toGuestIntent : RawIntent -> GuestIntent
+toGuestIntent raw =
+    case raw of
+        Continue ->
+            GuestContinue
+
+        RequestPublishPresence ->
+            GuestPublishPresence
+
+        ReturnToLobby_ status ->
+            ReturnToLobby status
+
+        ResetLobbySeats_ ->
+            GuestContinue
+
+        LobbyClosed_ ->
+            GuestContinue
+
+        ApplyMatchPresence_ ->
+            GuestContinue
+
+        RetryJoin _ ->
+            GuestContinue
+
+
 {-| One peer-event policy for Lobby / Host table / Guest table.
 -}
-handlePeer : PeerSite -> PeerCtx msg -> PeerInput -> Presence -> PeerOut msg
+handlePeer : PeerSite -> PeerCtx msg -> PeerInput -> Presence -> RawOut msg
 handlePeer site ctx input presence =
     case input of
         PeersDelta peers ->
@@ -245,7 +377,7 @@ handlePeer site ctx input presence =
                     stay presence ctx.seed
 
 
-handlePeersChanged : PeerSite -> PeerCtx msg -> Bool -> List Conn.PeerInfo -> Presence -> PeerOut msg
+handlePeersChanged : PeerSite -> PeerCtx msg -> Bool -> List Conn.PeerInfo -> Presence -> RawOut msg
 handlePeersChanged site ctx hasDelta peers presence =
     case Conn.step (PeersChanged peers) presence.connection of
         Nothing ->
@@ -262,7 +394,7 @@ handlePeersChanged site ctx hasDelta peers presence =
                         { presence = presence1
                         , seed = ctx.seed
                         , cmd = Cmd.none
-                        , intent = ApplyMatchPresence
+                        , intent = ApplyMatchPresence_
                         }
 
                     else
@@ -283,7 +415,7 @@ handlePeersChanged site ctx hasDelta peers presence =
                     { presence = presence2, seed = ctx.seed, cmd = cmd, intent = Continue }
 
 
-handleLeaveEvent : PeerSite -> Int -> Presence -> PeerOut msg
+handleLeaveEvent : PeerSite -> Int -> Presence -> RawOut msg
 handleLeaveEvent site seed presence =
     case
         Conn.step Leave presence.connection
@@ -298,7 +430,7 @@ handleLeaveEvent site seed presence =
                     { presence = { presence | connection = idleConn, onlineStatus = "" }
                     , seed = seed
                     , cmd = Cmd.none
-                    , intent = ResetLobbySeats
+                    , intent = ResetLobbySeats_
                     }
 
                 AtHostTable ->
@@ -320,7 +452,7 @@ handleLeaveEvent site seed presence =
                         seed
 
 
-handleJoinFailed : PeerSite -> PeerCtx msg -> String -> Presence -> PeerOut msg
+handleJoinFailed : PeerSite -> PeerCtx msg -> String -> Presence -> RawOut msg
 handleJoinFailed site ctx err presence =
     case site of
         AtGuestTable ->
@@ -336,7 +468,7 @@ handleJoinFailed site ctx err presence =
                 }
             , seed = ctx.seed
             , cmd = Cmd.none
-            , intent = ReturnToLobby status
+            , intent = ReturnToLobby_ status
             }
 
         AtLobby ->
@@ -346,7 +478,7 @@ handleJoinFailed site ctx err presence =
             joinFailedRetry ctx err presence
 
 
-joinFailedRetry : PeerCtx msg -> String -> Presence -> PeerOut msg
+joinFailedRetry : PeerCtx msg -> String -> Presence -> RawOut msg
 joinFailedRetry ctx err presence =
     case joinRetry (Conn.role presence.connection) err ctx.name ctx.seed presence of
         Retry retry ->
@@ -360,7 +492,7 @@ joinFailedRetry ctx err presence =
             stay p1 ctx.seed
 
 
-handleClosed : PeerSite -> Int -> String -> Presence -> PeerOut msg
+handleClosed : PeerSite -> Int -> String -> Presence -> RawOut msg
 handleClosed site seed status presence =
     case site of
         AtHostTable ->
@@ -375,7 +507,7 @@ handleClosed site seed status presence =
             { presence = presence1
             , seed = seed
             , cmd = Cmd.none
-            , intent = LobbyClosed
+            , intent = LobbyClosed_
             }
 
         AtGuestTable ->
@@ -387,7 +519,7 @@ handleClosed site seed status presence =
             { presence = presence1
             , seed = seed
             , cmd = Cmd.none
-            , intent = ReturnToLobby status
+            , intent = ReturnToLobby_ status
             }
 
 

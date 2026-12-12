@@ -199,7 +199,7 @@ update msg model =
 
                 OnlinePresence.Confirmed presence1 ->
                     applyPeerOut { model | presence = presence1 }
-                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                        (OnlinePresence.handleLobbyPeer
                             (peerCtx { model | presence = presence1 })
                             (OnlinePresence.WireEvent HostDeparted)
                             presence1
@@ -309,7 +309,7 @@ handlePeerMsg value model =
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok SnapshotClosed ->
                     applyPeerOut model
-                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                        (OnlinePresence.handleLobbyPeer
                             (peerCtx model)
                             (OnlinePresence.WireEvent SnapshotClosed)
                             model.presence
@@ -328,7 +328,7 @@ handlePeerMsg value model =
 
                 Ok event ->
                     applyPeerOut model
-                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                        (OnlinePresence.handleLobbyPeer
                             (peerCtx model)
                             (OnlinePresence.WireEvent event)
                             model.presence
@@ -342,7 +342,7 @@ handlePeersWire value model =
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
                     applyPeerOut model
-                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                        (OnlinePresence.handleLobbyPeer
                             (peerCtx model)
                             (OnlinePresence.WireEvent (PeersChanged list))
                             model.presence
@@ -363,21 +363,21 @@ handlePeersWire value model =
                     { model | host = { h | cpuFill = cpu } }
             in
             applyPeerOut withCpu
-                (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                (OnlinePresence.handleLobbyPeer
                     (peerCtx withCpu)
                     (OnlinePresence.PeersDelta delta.peers)
                     withCpu.presence
                 )
 
 
-applyPeerOut : Model -> OnlinePresence.PeerOut Msg -> ( Model, Cmd Msg, Intent )
+applyPeerOut : Model -> OnlinePresence.PeerOut OnlinePresence.LobbyIntent Msg -> ( Model, Cmd Msg, Intent )
 applyPeerOut model out =
     let
         model1 =
             { model | presence = out.presence, seed = out.seed }
     in
     case out.intent of
-        OnlinePresence.Continue ->
+        OnlinePresence.LobbyContinue ->
             ( model1, out.cmd, Stay )
 
         OnlinePresence.ResetLobbySeats ->
@@ -386,7 +386,7 @@ applyPeerOut model out =
         OnlinePresence.LobbyClosed ->
             ( { model1 | guest = Guest.init }, out.cmd, Stay )
 
-        OnlinePresence.RequestPublishPresence ->
+        OnlinePresence.LobbyPublishPresence ->
             ( model1
             , Cmd.batch
                 [ out.cmd
@@ -395,17 +395,11 @@ applyPeerOut model out =
             , Stay
             )
 
-        OnlinePresence.RetryJoin { code, name } ->
+        OnlinePresence.LobbyRetryJoin { code, name } ->
             ( model1
             , Ports.peerCmd (Conn.encodeJoin Host code name)
             , Stay
             )
-
-        OnlinePresence.ApplyMatchPresence ->
-            ( model1, out.cmd, Stay )
-
-        OnlinePresence.ReturnToLobby _ ->
-            ( model1, out.cmd, Stay )
 
 
 

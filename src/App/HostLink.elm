@@ -168,7 +168,7 @@ handlePeer cfg settings value host0 =
                     applyPeerOut cfg
                         Nothing
                         host0
-                        (OnlinePresence.handlePeer OnlinePresence.AtHostTable
+                        (OnlinePresence.handleHostPeer
                             (peerCtx settings host0)
                             (OnlinePresence.WireEvent event)
                             host0.presence
@@ -184,7 +184,7 @@ handlePeersWire cfg settings value host0 =
                     applyPeerOut cfg
                         Nothing
                         host0
-                        (OnlinePresence.handlePeer OnlinePresence.AtHostTable
+                        (OnlinePresence.handleHostPeer
                             (peerCtx settings host0)
                             (OnlinePresence.WireEvent (PeersChanged list))
                             host0.presence
@@ -197,7 +197,7 @@ handlePeersWire cfg settings value host0 =
             applyPeerOut cfg
                 (Just { left = delta.left, rejoining = delta.rejoining })
                 host0
-                (OnlinePresence.handlePeer OnlinePresence.AtHostTable
+                (OnlinePresence.handleHostPeer
                     (peerCtx settings host0)
                     (OnlinePresence.PeersDelta delta.peers)
                     host0.presence
@@ -222,7 +222,7 @@ applyPeerOut :
     HostTable.Config
     -> Maybe PresenceDelta
     -> HostTable.Model
-    -> OnlinePresence.PeerOut HostTable.Msg
+    -> OnlinePresence.PeerOut OnlinePresence.HostIntent HostTable.Msg
     -> ( HostTable.Model, Cmd HostTable.Msg )
 applyPeerOut cfg maybeDelta host0 out =
     let
@@ -230,10 +230,10 @@ applyPeerOut cfg maybeDelta host0 out =
             { host0 | presence = out.presence, seed = out.seed }
     in
     case out.intent of
-        OnlinePresence.Continue ->
+        OnlinePresence.HostContinue ->
             ( host1, out.cmd )
 
-        OnlinePresence.RequestPublishPresence ->
+        OnlinePresence.HostPublishPresence ->
             ( host1
             , Cmd.batch
                 [ out.cmd
@@ -241,7 +241,7 @@ applyPeerOut cfg maybeDelta host0 out =
                 ]
             )
 
-        OnlinePresence.RetryJoin { code, name } ->
+        OnlinePresence.HostRetryJoin { code, name } ->
             ( host1, Ports.peerCmd (Conn.encodeJoin Host code name) )
 
         OnlinePresence.ApplyMatchPresence ->
@@ -255,15 +255,6 @@ applyPeerOut cfg maybeDelta host0 out =
 
                 Nothing ->
                     ( host1, out.cmd )
-
-        OnlinePresence.ResetLobbySeats ->
-            ( host1, out.cmd )
-
-        OnlinePresence.LobbyClosed ->
-            ( host1, out.cmd )
-
-        OnlinePresence.ReturnToLobby _ ->
-            ( host1, out.cmd )
 
 
 

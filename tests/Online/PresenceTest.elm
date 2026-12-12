@@ -104,7 +104,7 @@ leaveTests =
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtLobby ctx (Presence.WireEvent Leave) hostLobbyPresence
+                        Presence.handleLobbyPeer ctx (Presence.WireEvent Leave) hostLobbyPresence
                 in
                 Expect.all
                     [ \_ -> Expect.equal Presence.ResetLobbySeats out.intent
@@ -181,13 +181,13 @@ peersChangedTests =
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtGuestTable
+                        Presence.handleGuestPeer
                             ctx
                             (Presence.WireEvent (PeersChanged guestOnlyPeers))
                             guestLobbyPresence
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Presence.Continue out.intent
+                    [ \_ -> Expect.equal Presence.GuestContinue out.intent
                     , \_ -> Expect.equal True out.presence.hostGoneArmed
                     , \_ -> Expect.equal (guestLobbyPresence.hostGoneCheck + 1) out.presence.hostGoneCheck
                     ]
@@ -196,7 +196,7 @@ peersChangedTests =
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtLobby
+                        Presence.handleLobbyPeer
                             ctx
                             (Presence.WireEvent (PeersChanged guestOnlyPeers))
                             guestLobbyPresence
@@ -206,7 +206,7 @@ peersChangedTests =
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtHostTable
+                        Presence.handleHostPeer
                             ctx
                             (Presence.PeersDelta lobbyPeers)
                             hostInMatchPresence
@@ -220,13 +220,13 @@ peersChangedTests =
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtHostTable
+                        Presence.handleHostPeer
                             ctx
                             (Presence.PeersDelta lobbyPeers)
                             hostLobbyPresence
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Presence.Continue out.intent
+                    [ \_ -> Expect.equal Presence.HostContinue out.intent
                     , \_ -> Expect.equal True (Conn.isLobby out.presence.connection)
                     ]
                     ()
@@ -234,12 +234,12 @@ peersChangedTests =
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtHostTable
+                        Presence.handleHostPeer
                             ctx
                             (Presence.WireEvent (PeersChanged lobbyPeers))
                             hostInMatchPresence
                 in
-                Expect.equal Presence.Continue out.intent
+                Expect.equal Presence.HostContinue out.intent
         ]
 
 
@@ -250,13 +250,13 @@ joinFailedTests =
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtLobby
+                        Presence.handleLobbyPeer
                             ctx
                             (Presence.WireEvent (JoinFailed "taken"))
                             hostJoiningPresence
                 in
                 case out.intent of
-                    Presence.RetryJoin { code, name } ->
+                    Presence.LobbyRetryJoin { code, name } ->
                         Expect.all
                             [ \_ -> Expect.equal 4 (String.length code)
                             , \_ -> Expect.equal "Giò" name
@@ -267,12 +267,12 @@ joinFailedTests =
                             ()
 
                     other ->
-                        Expect.fail ("expected RetryJoin, got " ++ Debug.toString other)
+                        Expect.fail ("expected LobbyRetryJoin, got " ++ Debug.toString other)
         , test "Guest JoinFailed → ReturnToLobby with fail status" <|
             \_ ->
                 let
                     out =
-                        Presence.handlePeer Presence.AtGuestTable
+                        Presence.handleGuestPeer
                             { ctx | name = "Anna" }
                             (Presence.WireEvent (JoinFailed "nohost"))
                             guestJoiningPresence
