@@ -9,7 +9,6 @@ module Page.Table.Host exposing
     , begin
     , effectsToCmd
     , emptyModel
-    , match
     , rematch
     , sessionOf
     , step
@@ -30,10 +29,10 @@ import Domain.Match as Match exposing (Match)
 import Html exposing (Html)
 import Json.Encode as Encode
 import Local.Fx as Fx
-import Local.Settings as Settings exposing (Settings, Speed(..))
 import Local.Session as Session
+import Local.Settings as Settings exposing (Settings, Speed)
 import Local.Ui as Ui
-import Online.Connection as Conn exposing (Connection, Role(..))
+import Online.Connection as Conn exposing (Connection)
 import Online.Host as Host
 import Online.Protocol as Protocol
 import Online.Session as OnlineSession
@@ -196,11 +195,6 @@ withSession s model =
         , hostGoneArmed = s.hostGoneArmed
         , hostGoneCheck = s.hostGoneCheck
     }
-
-
-match : Model -> Match
-match model =
-    model.match
 
 
 sessionOf : Model -> Session
@@ -734,7 +728,6 @@ seatIsCpu m i =
 pushLog : String -> List String -> List String
 pushLog line log =
     List.take 30 (line :: log)
-
 
 
 

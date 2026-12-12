@@ -10,7 +10,6 @@ module Page.Table.Guest exposing
     , effectsToCmd
     , emptyModel
     , sessionOf
-    , snapshot
     , step
     , subscriptions
     , update
@@ -29,10 +28,9 @@ import Browser.Events
 import Html exposing (Html, text)
 import Json.Encode as Encode
 import Local.Fx as Fx
-import Local.Session as Session
-import Local.Settings exposing (Settings, Speed(..))
+import Local.Settings exposing (Settings, Speed)
 import Local.Ui as Ui
-import Online.Connection as Conn exposing (Connection, Role(..))
+import Online.Connection as Conn exposing (Connection)
 import Online.Guest as Guest
 import Online.Protocol as Protocol
 import Online.Session as OnlineSession
@@ -89,7 +87,6 @@ type Msg
     = Clock Float
     | HumanTap
     | ClearFx Int
-    | Apply Protocol.Snapshot
     | PauseMenu
     | Resume
     | DismissMenu
@@ -172,11 +169,6 @@ withSnapshot snap =
     }
 
 
-snapshot : Model -> Maybe Protocol.Snapshot
-snapshot model =
-    model.guest.snap
-
-
 sessionOf : Model -> Session
 sessionOf model =
     { connection = model.connection
@@ -220,20 +212,6 @@ apply snap cfg model =
 step : Msg -> Config -> Model -> ( Model, List Effect )
 step msg cfg model =
     case msg of
-        Apply snap ->
-            case apply snap cfg model of
-                Applied model1 effects ->
-                    ( model1, effects )
-
-                Closed ->
-                    ( model, [] )
-
-                Ignored ->
-                    ( model, [] )
-
-                Invalid ->
-                    ( model, [] )
-
         Clock dtMs ->
             let
                 g1 =
@@ -548,6 +526,7 @@ overlayClearMs tk overlay =
                 0
     in
     max showMs (max takeMs jackpotMs)
+
 
 
 -- VIEW

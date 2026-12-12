@@ -6,7 +6,7 @@ Extends former App FSM tests with Lobby + Setup payload.
 
 import Domain.Match as Match
 import Expect
-import Online.Protocol as Protocol exposing (Snapshot)
+import Online.Protocol exposing (Snapshot)
 import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup

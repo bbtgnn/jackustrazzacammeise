@@ -21,6 +21,7 @@ tests =
         ]
 
 
+
 -- JK / Jolly speciale
 
 
@@ -126,6 +127,7 @@ jkTests =
         ]
 
 
+
 -- First card inert
 
 
@@ -185,6 +187,7 @@ firstCardTests =
         ]
 
 
+
 -- Q blocks only K
 
 
@@ -229,6 +232,7 @@ qBlocksKTests =
                     ]
                     ()
         ]
+
 
 
 -- Tris burn
@@ -286,6 +290,7 @@ trisTests =
                     ]
                     ()
         ]
+
 
 
 -- Jack Rosso / baffi
@@ -458,6 +463,7 @@ jackRossoTests =
         ]
 
 
+
 -- RG Prompt pick → play (never order)
 
 
@@ -576,6 +582,7 @@ rgPromptTests =
         ]
 
 
+
 -- Timer expire + band tightening
 
 
@@ -656,6 +663,7 @@ timerTests =
                     ]
                     ()
         ]
+
 
 
 -- Helpers

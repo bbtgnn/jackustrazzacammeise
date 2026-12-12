@@ -19,6 +19,7 @@ tests =
         ]
 
 
+
 -- cpuRegPick: PRI JK:10 RG:9 A:7 2:6 3:5 K:4.5; red J → 4 always; else special +0.5
 
 
@@ -71,6 +72,7 @@ cpuRegPickTests =
                         ]
                     )
         ]
+
 
 
 -- cpuSwap heuristics
@@ -144,6 +146,7 @@ cpuSwapTests =
                     ]
                     ()
         ]
+
 
 
 -- autoStep / autoResolve
@@ -300,6 +303,7 @@ autoStepTests =
         ]
 
 
+
 -- ExpireAfk (10s wait / prompt)
 
 
@@ -400,6 +404,7 @@ vocabularyAndAfkConstant =
                     ]
                     ()
         ]
+
 
 
 -- Helpers

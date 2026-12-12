@@ -1,14 +1,14 @@
 module Online.Session exposing
-    ( Model
-    , GoneCheck(..)
+    ( GoneCheck(..)
     , JoinResult(..)
-    , idle
+    , Model
     , armGone
     , checkGone
-    , joinRetry
-    , joinFailStatus
-    , randomCode
     , clearWatch
+    , idle
+    , joinFailStatus
+    , joinRetry
+    , randomCode
     , stepClosed
     )
 
@@ -16,6 +16,7 @@ module Online.Session exposing
 
 Distinct from `Local.Session` (match helpers) and `Online.Connection` (network FSM).
 Lobby and Table Host/Guest embed `Model`; HostOut/GuestOut call the policy helpers.
+
 -}
 
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))

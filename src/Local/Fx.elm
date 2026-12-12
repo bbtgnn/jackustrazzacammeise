@@ -5,8 +5,8 @@ module Local.Fx exposing
     , Pct
     , SparkSpec
     , TakeInfo
-    , ToastInfo
     , TkMs
+    , ToastInfo
     , decoder
     , diff
     , emptyOverlay

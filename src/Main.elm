@@ -8,7 +8,7 @@ import Browser
 import Env exposing (Env)
 import Html exposing (Html, text)
 import Json.Decode as Decode
-import Local.Settings as Settings exposing (Speed(..))
+import Local.Settings as Settings exposing (Speed)
 import Online.Guest as OnlineGuest
 import Online.GuestOut as GuestOut
 import Online.HostOut as HostOut
@@ -58,9 +58,7 @@ type Msg
     | SettingsLoaded Decode.Value
     | GotSeed Time.Posix
     | SetSpeed Speed
-    | SetTk Speed
     | SetAuto Bool
-    | SetSound Bool
     | QuitToSetup
     | LeaveTable
     | GuestRequestPause
@@ -160,12 +158,6 @@ update msg model =
 
         SetSpeed speed ->
             persist (mapSettings (\s -> { s | speed = speed }) model)
-
-        SetTk tk ->
-            persist (mapSettings (\s -> { s | tk = tk }) model)
-
-        SetSound sound ->
-            persist (mapSettings (\s -> { s | sound = sound }) model)
 
         SetAuto auto ->
             Sync.setAuto auto model LocalMsg HostMsg

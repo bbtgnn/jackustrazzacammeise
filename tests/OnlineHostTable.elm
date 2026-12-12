@@ -1,6 +1,6 @@
 module OnlineHostTable exposing (tests)
 
-import Domain.Match as Match exposing (Answer(..), Phase(..), RegStage(..))
+import Domain.Match as Match exposing (Answer(..), RegStage(..))
 import Expect
 import Local.Fx as Fx
 import Local.Settings as Settings

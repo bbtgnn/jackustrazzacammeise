@@ -7,7 +7,6 @@ module Local.Settings exposing
     , decoder
     , defaults
     , encode
-    , speedFromString
     , speedToString
     )
 

@@ -56,11 +56,6 @@ needsTapTests =
         , test "pend skips tap (auto resolve take)" <|
             \_ ->
                 let
-                    m =
-                        Match.apply Step humanCpuMatch
-                in
-                -- may or may not create pend; use layout with JK instead
-                let
                     withPend =
                         Match.fromLayout
                             { seats =
@@ -173,6 +168,7 @@ afkCopyTests =
                     ]
                     ()
         ]
+
 
 
 -- fixtures

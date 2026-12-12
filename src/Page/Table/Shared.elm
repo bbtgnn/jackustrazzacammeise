@@ -19,7 +19,6 @@ import Anim.Property.Opacity as Opacity
 import Anim.Property.Scale as Scale
 import Domain.Match as Match
 import Html exposing (Attribute, Html, b, button, div, h2, span, text)
-import Html as Html
 import Html.Attributes as Attr
 import Html.Events as Events
 import Local.Fx as Fx

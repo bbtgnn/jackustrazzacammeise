@@ -3,7 +3,7 @@ module Page.Over exposing
     , HostResult
     , LocalResult
     , Model(..)
-    , Msg(..)
+    , Msg
     , Out(..)
     , RematchSeed
     , ViewConfig
@@ -12,7 +12,6 @@ module Page.Over exposing
     , fromLocal
     , hydrateGuest
     , hydrateHost
-    , subscriptions
     , update
     , view
     )
@@ -21,6 +20,7 @@ module Page.Over exposing
 
 Projects Table endings into a slim Result (+ Host rematch seed); does not hang
 full Local/Host/Guest Table models.
+
 -}
 
 import Anim.Engine.Transition as Transition
@@ -211,11 +211,6 @@ update msg model =
 
                 Guest _ ->
                     ( model, Cmd.none, LeaveToLobby )
-
-
-subscriptions : Model -> Sub Msg
-subscriptions _ =
-    Sub.none
 
 
 

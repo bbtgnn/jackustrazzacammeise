@@ -10,8 +10,8 @@ Route crosses `Out` only for the guest role. Presence policy lives in `Online.Se
 -}
 
 import Json.Decode as Decode
-import Local.Settings as Settings exposing (Settings)
-import Online.Connection as Conn exposing (Event(..), Role(..))
+import Local.Settings exposing (Settings)
+import Online.Connection as Conn exposing (Event(..))
 import Online.Guest as Guest
 import Online.Host as Host
 import Online.Session as OnlineSession

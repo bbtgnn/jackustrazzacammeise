@@ -12,7 +12,6 @@ module Page.Lobby exposing
 -}
 
 import Html exposing (Html, button, div, h2, input, li, main_, p, section, span, text)
-import Html as Html
 import Html.Attributes as Attr
 import Html.Events as Events
 import Json.Decode as Decode
@@ -58,6 +57,7 @@ init cfg =
     , hostGoneArmed = False
     , hostGoneCheck = 0
     }
+
 
 
 -- MSG / INTENT

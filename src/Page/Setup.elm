@@ -14,7 +14,6 @@ Online lobby lives on Page.Lobby — Gioca online requests enter Lobby.
 -}
 
 import Html exposing (Html, br, button, div, h1, h2, input, main_, p, section, span, text)
-import Html as Html
 import Html.Attributes as Attr
 import Html.Events as Events
 import Local.Settings as Settings exposing (Settings, Speed)

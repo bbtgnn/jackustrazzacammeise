@@ -18,6 +18,7 @@ module Page.Sync exposing
 
 `*Config` stay public so HostOut/GuestOut/Route can cross the Table Config seam
 without Sync wrapping Out modules.
+
 -}
 
 import Anim.Engine.Transition as Transition
@@ -419,7 +420,17 @@ setAuto auto model toLocal toHost =
             model.env
 
         model1 =
-            { model | env = { env | settings = let s = env.settings in { s | auto = auto } } }
+            { model
+                | env =
+                    { env
+                        | settings =
+                            let
+                                s =
+                                    env.settings
+                            in
+                            { s | auto = auto }
+                    }
+            }
 
         save =
             Ports.settingsSave (Settings.encode model1.env.settings)

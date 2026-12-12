@@ -232,6 +232,7 @@ type alias LayoutConfig =
     }
 
 
+
 -- Constants (oracle)
 
 
@@ -322,6 +323,7 @@ isRedJ c =
 isTrisRank : String -> Bool
 isTrisRank r =
     List.member r trisRanks
+
 
 
 -- Deck / deal
@@ -480,6 +482,7 @@ pushCard i card seats_ =
         seats_
 
 
+
 -- Getters
 
 
@@ -634,6 +637,7 @@ beginWait m =
         { m | waiting = True }
 
 
+
 -- Transition
 
 
@@ -685,6 +689,7 @@ expireAfk m =
 
             else
                 m
+
 
 
 -- CPU / AFK helpers (oracle cpuRegPick / cpuSwap / autoStep / autoResolve)
@@ -1142,6 +1147,7 @@ normal i c m =
                 }
 
 
+
 -- Regolamento (pick → play only; no order)
 
 
@@ -1470,6 +1476,7 @@ listTakeAt idx xs =
             Nothing
 
 
+
 -- Jack Rosso
 
 
@@ -1622,6 +1629,7 @@ finishJack m j =
                             )
                         )
             }
+
 
 
 -- Timer
@@ -1806,6 +1814,7 @@ finishTimer m t =
         }
 
 
+
 -- Shuffle (JK speciale)
 
 
@@ -1907,6 +1916,7 @@ swapIndex i j xs =
                 xs
 
 
+
 -- Elimination
 
 
@@ -1986,6 +1996,7 @@ aliveIndices m =
     List.indexedMap Tuple.pair m.seats
         |> List.filter (\( _, s ) -> s.alive)
         |> List.map Tuple.first
+
 
 
 -- Navigation helpers

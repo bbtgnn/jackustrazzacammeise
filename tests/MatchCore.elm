@@ -1,6 +1,6 @@
 module MatchCore exposing (tests)
 
-import Domain.Match as Match exposing (Action(..), Card, Claim)
+import Domain.Match as Match exposing (Action(..), Card)
 import Expect
 import Test exposing (Test, describe, test)
 
@@ -12,6 +12,7 @@ tests =
         , playAndClaimTests
         , gameOverTests
         ]
+
 
 
 -- Deal sizes from oracle: deck = 110, per = floor(110/n), remainder → center
@@ -94,6 +95,7 @@ dealTests =
                     ]
                     ()
         ]
+
 
 
 -- Claim A/2/3/K from oracle handle/normal/take
@@ -369,6 +371,7 @@ gameOverTests =
                     ]
                     ()
         ]
+
 
 
 -- Helpers

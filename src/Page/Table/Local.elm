@@ -6,8 +6,6 @@ module Page.Table.Local exposing
     , ViewConfig
     , begin
     , effectsToCmd
-    , emptyModel
-    , match
     , step
     , subscriptions
     , update
@@ -26,7 +24,7 @@ import Html exposing (Html)
 import Json.Encode as Encode
 import Local.Fx as Fx
 import Local.Session as Session
-import Local.Settings as Settings exposing (Settings, Speed(..))
+import Local.Settings exposing (Settings, Speed)
 import Local.Ui as Ui
 import Page.Table.Felt as Felt
 import Page.Table.Pacing as Pacing
@@ -76,11 +74,6 @@ type alias ViewConfig msg =
     }
 
 
-match : Model -> Match
-match model =
-    model.match
-
-
 {-| Wrap a Match in default local chrome (tests / Screen fixtures).
 -}
 withMatch : Match -> Model
@@ -100,11 +93,6 @@ withMatch m =
     , log = []
     , seed = 1
     }
-
-
-emptyModel : Model
-emptyModel =
-    withMatch (Match.deal { names = [ "A", "B" ], dealer = 0, deck = Match.buildDeck })
 
 
 
@@ -588,5 +576,3 @@ seatIsCpu m i =
 pushLog : String -> List String -> List String
 pushLog line log =
     List.take 30 (line :: log)
-
-

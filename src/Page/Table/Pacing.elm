@@ -5,8 +5,8 @@ module Page.Table.Pacing exposing
     , State
     , afterMatch
     , armSchedule
-    , runSchedule
     , resumePlay
+    , runSchedule
     , subscriptions
     , tickClock
     )
@@ -14,6 +14,7 @@ module Page.Table.Pacing exposing
 {-| Shared Match Table pacing: schedule / AFK / timer + MatchClock arming.
 
 Local and Host are thin adapters; Host maps Outcome → Broadcast / fxq / waitSeq.
+
 -}
 
 import Browser.Events
@@ -21,7 +22,7 @@ import Domain.Match as Match exposing (Match, Mode(..), Prompt(..))
 import Json.Encode as Encode
 import Local.Fx as Fx
 import Local.Session as Session
-import Local.Settings exposing (Settings, Speed(..))
+import Local.Settings exposing (Settings, Speed)
 import Local.Ui as Ui
 import Time
 
@@ -77,16 +78,6 @@ idle : State -> Outcome
 idle state =
     { state = state
     , effects = []
-    , gated = []
-    , beganWait = False
-    , hostSync = False
-    }
-
-
-withEffects : State -> List Effect -> Outcome
-withEffects state effects =
-    { state = state
-    , effects = effects
     , gated = []
     , beganWait = False
     , hostSync = False

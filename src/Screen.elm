@@ -24,7 +24,6 @@ module Screen exposing
     , mapOver
     , match
     , over
-    , play
     , putGuest
     , putHost
     , putLocal

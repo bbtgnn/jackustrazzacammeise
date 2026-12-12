@@ -9,17 +9,17 @@ module Page.Table.Felt exposing
 {-| Deep Table felt chrome: one State projection + view for Local / Host / Guest.
 
 Match and Snapshot project inside; adapters only supply chrome inputs + Config msgs.
+
 -}
 
 import Anim.Engine.Transition as Transition
 import Domain.Match as Match exposing (Match, Prompt(..), RegStage(..))
 import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
-import Html as Html
 import Html.Attributes as Attr
 import Html.Events as Events
 import Local.Fx as Fx
 import Local.Session as Session
-import Local.Settings exposing (Settings, Speed(..))
+import Local.Settings exposing (Settings, Speed)
 import Local.Ui as Ui
 import Online.Guest as Guest
 import Online.Protocol as Protocol
@@ -490,7 +490,17 @@ fromSnapshot chrome =
     , actTitle = guestActTitle snap myWait
     , actSubtitle = guestActSubtitle snap myWait
     , actCount =
-        case List.drop (if myWait then snap.w else snap.tu) snap.pl |> List.head of
+        case
+            List.drop
+                (if myWait then
+                    snap.w
+
+                 else
+                    snap.tu
+                )
+                snap.pl
+                |> List.head
+        of
             Just p ->
                 if p.c >= 0 then
                     String.fromInt p.c

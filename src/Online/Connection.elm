@@ -21,7 +21,6 @@ module Online.Connection exposing
     , peers
     , role
     , step
-    , tag
     , trimDisplayName
     )
 
@@ -380,28 +379,6 @@ trimDisplayName raw =
 
     else
         String.left 12 n
-
-
-tag : Connection -> String
-tag conn =
-    case conn of
-        Idle _ ->
-            "idle"
-
-        Joining _ ->
-            "joining"
-
-        Lobby _ ->
-            "lobby"
-
-        InMatch _ ->
-            "inMatch"
-
-        Left _ ->
-            "left"
-
-        HostGone _ ->
-            "hostGone"
 
 
 
