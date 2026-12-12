@@ -100,7 +100,6 @@ type Msg
     | FocusNoOp
     | PublishPresence Float
     | GuestHiAfterPresence
-    | HostGoneCheck Int
 
 
 type Effect
@@ -297,9 +296,6 @@ step msg cfg model =
         GuestHiAfterPresence ->
             ( model, [] )
 
-        HostGoneCheck _ ->
-            ( model, [] )
-
 
 update : Msg -> Config -> Model -> ( Model, Cmd Msg )
 update msg cfg model =
@@ -315,18 +311,6 @@ update msg cfg model =
 
         GuestHiAfterPresence ->
             ( model, Ports.peerCmd (Guest.encodeEmitAct Protocol.Hi) )
-
-        HostGoneCheck token ->
-            case OnlineSession.checkGone token (sessionOf model) of
-                OnlineSession.Ignore ->
-                    ( model, Cmd.none )
-
-                OnlineSession.Disarm session1 ->
-                    ( withSession session1 model, Cmd.none )
-
-                OnlineSession.Confirmed session1 ->
-                    -- Root HostGoneCheck → GuestOut owns ToLobby; page Msg is unused.
-                    ( withSession session1 model, Cmd.none )
 
         _ ->
             let

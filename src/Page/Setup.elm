@@ -13,7 +13,6 @@ Form msgs stay here; leaving Setup is a tagged Intent for the root.
 Online lobby lives on Page.Lobby — Gioca online requests enter Lobby.
 -}
 
-import Domain
 import Html exposing (Html, br, button, div, h1, h2, input, main_, p, section, span, text)
 import Html as Html
 import Html.Attributes as Attr
@@ -140,7 +139,7 @@ view toMsg model =
         mins =
             Maybe.withDefault band s.min
     in
-    main_ [ Attr.id "setup", Attr.class "shell", Attr.attribute "aria-label" Domain.brand ]
+    main_ [ Attr.id "setup", Attr.class "shell", Attr.attribute "aria-label" "Jack U'Strazze Cammeise" ]
         [ section [ Attr.class "hero" ]
             [ div [ Attr.class "fan", Attr.attribute "aria-hidden" "true" ]
                 [ div [ Attr.class "card jk" ] [ text "JOLLY" ]

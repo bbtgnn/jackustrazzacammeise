@@ -488,9 +488,6 @@ decodePeerEvent =
                     "peers" ->
                         Decode.map PeersChanged (Decode.field "peers" (Decode.list decodePeerInfo))
 
-                    "host-gone" ->
-                        Decode.succeed HostDeparted
-
                     "left" ->
                         Decode.succeed Leave
 

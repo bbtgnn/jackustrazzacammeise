@@ -22,16 +22,12 @@ module Screen exposing
     , local
     , mapLobby
     , mapOver
-    , mapSetup
-    , mapTable
     , match
     , over
     , play
     , putGuest
     , putHost
     , putLocal
-    , putMatch
-    , putSnapshot
     , quit
     , rematchHost
     , rematchLocal
@@ -43,9 +39,6 @@ module Screen exposing
     , syncHost
     , syncLocal
     , syncMatch
-    , table
-    , tag
-    , toSetup
     )
 
 {-| Outer screen lifecycle via phantom State tags.
@@ -110,11 +103,6 @@ type Event
 setup : Setup.Model -> Screen
 setup model =
     Setup (State model)
-
-
-toSetup : Setup.Model -> Screen
-toSetup =
-    setup
 
 
 
@@ -374,16 +362,6 @@ lobby screen =
             Nothing
 
 
-table : Screen -> Maybe TableModel
-table screen =
-    case screen of
-        Table s ->
-            Just (untag s)
-
-        _ ->
-            Nothing
-
-
 over : Screen -> Maybe OverModel
 over screen =
     case screen of
@@ -508,31 +486,11 @@ isGuestPlay screen =
             False
 
 
-mapSetup : (Setup.Model -> Setup.Model) -> Screen -> Screen
-mapSetup f screen =
-    case screen of
-        Setup s ->
-            Setup (State (f (untag s)))
-
-        _ ->
-            screen
-
-
 mapLobby : (LobbyModel -> LobbyModel) -> Screen -> Screen
 mapLobby f screen =
     case screen of
         Lobby s ->
             Lobby (State (f (untag s)))
-
-        _ ->
-            screen
-
-
-mapTable : (TableModel -> TableModel) -> Screen -> Screen
-mapTable f screen =
-    case screen of
-        Table s ->
-            Table (State (f (untag s)))
 
         _ ->
             screen
@@ -598,71 +556,3 @@ putPlay play_ screen =
 
         _ ->
             screen
-
-
-{-| Replace Match inside Local/Host Table or Over Result; no-op otherwise.
--}
-putMatch : Match.Match -> Screen -> Screen
-putMatch m screen =
-    case play screen of
-        Just (Local localModel) ->
-            putLocal { localModel | match = m } screen
-
-        Just (Host hostModel) ->
-            putHost { hostModel | match = m } screen
-
-        Just (Guest _) ->
-            screen
-
-        Nothing ->
-            case over screen of
-                Just (Over.Local result) ->
-                    mapOver (\_ -> Over.Local { result | match = m }) screen
-
-                Just (Over.Host result) ->
-                    mapOver (\_ -> Over.Host { result | match = m }) screen
-
-                _ ->
-                    screen
-
-
-{-| Replace Snapshot inside Guest Table or Over Result; no-op otherwise.
--}
-putSnapshot : Snapshot -> Screen -> Screen
-putSnapshot snap screen =
-    case guest screen of
-        Just guestModel ->
-            putGuest
-                { guestModel
-                    | guest =
-                        let
-                            g =
-                                guestModel.guest
-                        in
-                        { g | snap = Just snap }
-                }
-                screen
-
-        Nothing ->
-            case over screen of
-                Just (Over.Guest result) ->
-                    mapOver (\_ -> Over.Guest { result | snap = Just snap }) screen
-
-                _ ->
-                    screen
-
-
-tag : Screen -> String
-tag screen =
-    case screen of
-        Setup _ ->
-            "setup"
-
-        Lobby _ ->
-            "lobby"
-
-        Table _ ->
-            "table"
-
-        Over _ ->
-            "over"

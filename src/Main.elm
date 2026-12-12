@@ -67,7 +67,6 @@ type Msg
     | HostHeartbeat Time.Posix
     | PeerMsg Decode.Value
     | HostGoneCheck Int
-    | MediaIgnored
     | MotionMsg Transition.AnimMsg
 
 
@@ -252,9 +251,6 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
-        MediaIgnored ->
-            ( model, Cmd.none )
-
         MotionMsg animMsg ->
             let
                 env =
@@ -284,7 +280,6 @@ subscriptions : Model -> Sub Msg
 subscriptions model =
     Sub.batch
         [ Ports.peerSub PeerMsg
-        , Ports.mediaSub (\_ -> MediaIgnored)
         , Ports.settingsLoaded SettingsLoaded
         , case Screen.lobby model.screen of
             Just lobby ->

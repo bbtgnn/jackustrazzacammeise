@@ -1,6 +1,5 @@
 port module Ports exposing
     ( mediaCmd
-    , mediaSub
     , peerCmd
     , peerSub
     , settingsLoad
@@ -10,7 +9,7 @@ port module Ports exposing
 
 {-| Peer (Table wire via PeerRoom), Media (FX), and settings storage.
 `peerCmd` ops: join/leave/presence/emit; `peerSub` events: joined/error/peers/st/act/left.
-`host-gone` decode retained in Elm as inert compat; JS no longer emits it (HostDeparted from PeersChanged debounce).
+HostDeparted comes from PeersChanged debounce in Elm (JS does not emit host-gone).
 -}
 
 import Json.Encode as Encode
@@ -31,9 +30,6 @@ port peerSub : (Encode.Value -> msg) -> Sub msg
 
 
 port mediaCmd : Encode.Value -> Cmd msg
-
-
-port mediaSub : (Encode.Value -> msg) -> Sub msg
 
 
 
