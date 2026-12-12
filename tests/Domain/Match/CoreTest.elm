@@ -1,4 +1,4 @@
-module MatchCore exposing (tests)
+module Domain.Match.CoreTest exposing (tests)
 
 import Domain.Match as Match exposing (Card)
 import Domain.Match.Types exposing (Action(..), Phase(..))

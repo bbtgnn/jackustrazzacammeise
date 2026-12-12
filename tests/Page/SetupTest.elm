@@ -1,4 +1,4 @@
-module PageSetup exposing (tests)
+module Page.SetupTest exposing (tests)
 
 {-| Page.Setup form msgs change Setup.Model only; leave-Setup actions are intents.
 -}

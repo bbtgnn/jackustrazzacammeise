@@ -1,4 +1,4 @@
-module OnlineHost exposing (tests)
+module Online.HostRulesTest exposing (tests)
 
 {-| Seam 3: seat binding / leave-rejoin + Host act mapping + lobby/rematch plans.
 -}

@@ -1,4 +1,4 @@
-module OnlineGuestTable exposing (tests)
+module Page.Table.GuestTest exposing (tests)
 
 import Expect
 import Online.GuestMirror as Guest

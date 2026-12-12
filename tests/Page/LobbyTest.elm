@@ -1,4 +1,4 @@
-module PageLobby exposing (tests)
+module Page.LobbyTest exposing (tests)
 
 {-| Page.Lobby owns the online session before Match; update returns (Model, Cmd, Intent).
 -}

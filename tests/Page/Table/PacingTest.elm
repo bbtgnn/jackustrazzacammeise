@@ -1,4 +1,4 @@
-module PacingTest exposing (tests)
+module Page.Table.PacingTest exposing (tests)
 
 import Domain.Deal as Deal
 import Domain.Match as Match

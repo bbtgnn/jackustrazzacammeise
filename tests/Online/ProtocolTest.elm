@@ -1,4 +1,4 @@
-module OnlineProtocol exposing (tests)
+module Online.ProtocolTest exposing (tests)
 
 import Expect
 import Json.Decode as Decode

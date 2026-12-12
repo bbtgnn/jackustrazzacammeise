@@ -1,4 +1,4 @@
-module MatchAfk exposing (tests)
+module Domain.Match.AfkTest exposing (tests)
 
 {-| AFK / autoResolve / CPU helpers (slice 2c) — quirks from oracle/index.html.
 -}

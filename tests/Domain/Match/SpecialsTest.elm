@@ -1,4 +1,4 @@
-module MatchSpecials exposing (tests)
+module Domain.Match.SpecialsTest exposing (tests)
 
 {-| Golden sequences for Match specials (slice 2b) — quirks from oracle/index.html.
 -}

@@ -1,4 +1,4 @@
-module OnlineGuest exposing (tests)
+module Online.GuestMirrorTest exposing (tests)
 
 {-| Guest applySt: seq/e dedupe like oracle onSt; display-only tl; mine seat.
 -}

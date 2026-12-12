@@ -1,4 +1,4 @@
-module DealTest exposing (tests)
+module Domain.DealTest exposing (tests)
 
 import Domain.Deal as Deal
 import Domain.Match as Match

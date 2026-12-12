@@ -1,4 +1,4 @@
-module PresencePeerTest exposing (tests)
+module Online.PresenceTest exposing (tests)
 
 {-| Characterisation of peer-event + leave policy consolidated in Online.Presence.
 

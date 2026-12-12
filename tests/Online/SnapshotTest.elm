@@ -1,4 +1,4 @@
-module OnlineSnapshot exposing (tests)
+module Online.SnapshotTest exposing (tests)
 
 {-| Match→Snapshot projection seam.
 -}

@@ -1,4 +1,4 @@
-module UiTest exposing (tests)
+module Ui.DialogTest exposing (tests)
 
 import Expect
 import Test exposing (Test, describe, test)

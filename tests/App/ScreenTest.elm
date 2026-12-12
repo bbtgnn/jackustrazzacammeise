@@ -1,4 +1,4 @@
-module AppFsm exposing (tests)
+module App.ScreenTest exposing (tests)
 
 {-| Screen FSM: Setup ⇄ Lobby → Table → Over → Setup.
 Extends former App FSM tests with Lobby + Setup payload.

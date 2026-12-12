@@ -1,4 +1,4 @@
-module MainSmoke exposing (tests)
+module MainTest exposing (tests)
 
 import App.Screen as Screen
 import Expect

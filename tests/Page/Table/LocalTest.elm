@@ -1,4 +1,4 @@
-module LocalTable exposing (tests)
+module Page.Table.LocalTest exposing (tests)
 
 import Domain.Match as Match
 import Domain.Match.Types exposing (Action(..), Answer(..), Phase(..), Prompt(..), RegStage(..))
