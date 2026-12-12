@@ -7,6 +7,7 @@ module Page.Table.Pacing exposing
     , armSchedule
     , canSchedule
     , delayMs
+    , fromMatch
     , needsHumanTap
     , resumePlay
     , runSchedule
@@ -45,7 +46,7 @@ type alias Config =
     }
 
 
-{-| Shared pacing fields. Adapters embed these on their Model.
+{-| Shared pacing fields. Local/Host nest this as `pacing : State`.
 -}
 type alias State =
     { match : Match
@@ -61,6 +62,26 @@ type alias State =
     , fxGen : Int
     , slapId : Maybe Int
     , log : List String
+    }
+
+
+{-| Default chrome around a Match (tests / Screen fixtures / empty Host).
+-}
+fromMatch : Match -> State
+fromMatch m =
+    { match = m
+    , paused = False
+    , menuOpen = False
+    , tLeft = toFloat (Match.timerSet m)
+    , scheduleId = 0
+    , scheduleLeft = Nothing
+    , afkLeft = Nothing
+    , swapSel = Nothing
+    , winnerName = Nothing
+    , fxOverlay = Overlay.emptyOverlay
+    , fxGen = 0
+    , slapId = Nothing
+    , log = []
     }
 
 

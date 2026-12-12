@@ -133,7 +133,13 @@ applyLocal : Root -> Maybe LocalTable.Model -> LocalTable.Model -> Cmd LocalTabl
 applyLocal model prev local1 cmd toMsg =
     let
         env =
-            bumpMotion model.env prev (Maybe.map .match prev) local1.match local1.fxOverlay local1.menuOpen (Match.isOver local1.match)
+            bumpMotion model.env
+                (Maybe.map .pacing prev)
+                (Maybe.map (\m -> m.pacing.match) prev)
+                local1.pacing.match
+                local1.pacing.fxOverlay
+                local1.pacing.menuOpen
+                (Match.isOver local1.pacing.match)
 
         putScreen scr =
             case prev of
@@ -156,7 +162,13 @@ applyHost : Root -> Maybe HostTable.Model -> HostTable.Model -> Cmd HostTable.Ms
 applyHost model prev host1 cmd toMsg =
     let
         env =
-            bumpMotion model.env prev (Maybe.map .match prev) host1.match host1.fxOverlay host1.menuOpen (Match.isOver host1.match)
+            bumpMotion model.env
+                (Maybe.map .pacing prev)
+                (Maybe.map (\m -> m.pacing.match) prev)
+                host1.pacing.match
+                host1.pacing.fxOverlay
+                host1.pacing.menuOpen
+                (Match.isOver host1.pacing.match)
 
         putScreen scr =
             case prev of

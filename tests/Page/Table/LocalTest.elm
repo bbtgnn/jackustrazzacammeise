@@ -5,6 +5,7 @@ import Domain.Match.Types exposing (Action(..), Answer(..), Phase(..), Prompt(..
 import Expect
 import Fx.Overlay as Overlay
 import Page.Table.Local as Table
+import Page.Table.Pacing as Pacing
 import Settings
 import Test exposing (Test, describe, test)
 
@@ -33,19 +34,22 @@ beginTests =
 
                     ( model, effects ) =
                         Table.begin cfg 42
+
+                    p =
+                        model.pacing
                 in
                 Expect.all
-                    [ \_ -> Expect.equal 5 (List.length (Match.seats model.match))
-                    , \_ -> Expect.equal False model.paused
-                    , \_ -> Expect.equal Nothing model.afkLeft
-                    , \_ -> Expect.equal Nothing model.winnerName
-                    , \_ -> Expect.equal Overlay.emptyOverlay model.fxOverlay
-                    , \_ -> Expect.equal (toFloat (Match.timerSet model.match)) model.tLeft
-                    , \_ -> Expect.equal 1 model.scheduleId
-                    , \_ -> Expect.equal (Just 900) model.scheduleLeft
+                    [ \_ -> Expect.equal 5 (List.length (Match.seats p.match))
+                    , \_ -> Expect.equal False p.paused
+                    , \_ -> Expect.equal Nothing p.afkLeft
+                    , \_ -> Expect.equal Nothing p.winnerName
+                    , \_ -> Expect.equal Overlay.emptyOverlay p.fxOverlay
+                    , \_ -> Expect.equal (toFloat (Match.timerSet p.match)) p.tLeft
+                    , \_ -> Expect.equal 1 p.scheduleId
+                    , \_ -> Expect.equal (Just 900) p.scheduleLeft
                     , \_ ->
                         Expect.equal
-                            [ Table.Schedule 1 900 ]
+                            [ Pacing.Schedule 1 900 ]
                             effects
                     ]
                     ()
@@ -68,7 +72,7 @@ scheduleTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Schedule sid _ ->
+                                    Pacing.Schedule sid _ ->
                                         sid == 4
 
                                     _ ->
@@ -77,10 +81,10 @@ scheduleTests =
                             effects
                 in
                 Expect.all
-                    [ \_ -> Expect.notEqual (Match.center model0.match) (Match.center model1.match)
-                    , \_ -> Expect.equal 4 model1.scheduleId
+                    [ \_ -> Expect.notEqual (Match.center model0.pacing.match) (Match.center model1.pacing.match)
+                    , \_ -> Expect.equal 4 model1.pacing.scheduleId
                     , \_ -> Expect.equal True hasSchedule
-                    , \_ -> Expect.equal Nothing model1.afkLeft
+                    , \_ -> Expect.equal Nothing model1.pacing.afkLeft
                     ]
                     ()
         , test "human seat without auto begins wait + AFK (no Schedule)" <|
@@ -93,14 +97,14 @@ scheduleTests =
                         Table.step (Table.Scheduled 2) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Match.isWaiting model1.match)
-                    , \_ -> Expect.equal (Just (toFloat Match.afkMs)) model1.afkLeft
+                    [ \_ -> Expect.equal True (Match.isWaiting model1.pacing.match)
+                    , \_ -> Expect.equal (Just (toFloat Match.afkMs)) model1.pacing.afkLeft
                     , \_ ->
                         Expect.equal False
                             (List.any
                                 (\e ->
                                     case e of
-                                        Table.Schedule _ _ ->
+                                        Pacing.Schedule _ _ ->
                                             True
 
                                         _ ->
@@ -120,11 +124,8 @@ humanTapTests =
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing (Match.beginWait humanOnTurn) 5
-                        in
-                        { m | afkLeft = Just (toFloat Match.afkMs) }
+                        setPacing (\p -> { p | afkLeft = Just (toFloat Match.afkMs) })
+                            (playing (Match.beginWait humanOnTurn) 5)
 
                     ( model1, effects ) =
                         Table.step Table.HumanTap baseConfig model0
@@ -133,7 +134,7 @@ humanTapTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Schedule 6 _ ->
+                                    Pacing.Schedule 6 _ ->
                                         True
 
                                     _ ->
@@ -142,8 +143,8 @@ humanTapTests =
                             effects
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False (Match.isWaiting model1.match)
-                    , \_ -> Expect.equal Nothing model1.afkLeft
+                    [ \_ -> Expect.equal False (Match.isWaiting model1.pacing.match)
+                    , \_ -> Expect.equal Nothing model1.pacing.afkLeft
                     , \_ -> Expect.equal True hasSchedule
                     ]
                     ()
@@ -158,7 +159,7 @@ humanTapTests =
                 in
                 Expect.all
                     [ \_ -> Expect.equal [] effects
-                    , \_ -> Expect.equal model0.scheduleId model1.scheduleId
+                    , \_ -> Expect.equal model0.pacing.scheduleId model1.pacing.scheduleId
                     ]
                     ()
         ]
@@ -180,7 +181,7 @@ fxTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Media _ ->
+                                    Pacing.Media _ ->
                                         True
 
                                     _ ->
@@ -192,7 +193,7 @@ fxTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Schedule _ _ ->
+                                    Pacing.Schedule _ _ ->
                                         True
 
                                     _ ->
@@ -203,7 +204,7 @@ fxTests =
                 Expect.all
                     [ \_ -> Expect.equal True hasMedia
                     , \_ -> Expect.equal True hasSchedule
-                    , \_ -> Expect.equal 2 model1.scheduleId
+                    , \_ -> Expect.equal 2 model1.pacing.scheduleId
                     ]
                     ()
         ]
@@ -216,11 +217,8 @@ clockTests =
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing humanOnTurn 9
-                        in
-                        { m | tLeft = 0.05, afkLeft = Nothing }
+                        setPacing (\p -> { p | tLeft = 0.05, afkLeft = Nothing })
+                            (playing humanOnTurn 9)
 
                     ( model1, effects ) =
                         Table.step (Table.Clock 100) baseConfig model0
@@ -229,7 +227,7 @@ clockTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Schedule 10 _ ->
+                                    Pacing.Schedule 10 _ ->
                                         True
 
                                     _ ->
@@ -238,44 +236,38 @@ clockTests =
                             effects
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Match.timerExpired model1.match || Match.phase model1.match /= Play)
-                    , \_ -> Expect.equal 0 model1.tLeft
+                    [ \_ -> Expect.equal True (Match.timerExpired model1.pacing.match || Match.phase model1.pacing.match /= Play)
+                    , \_ -> Expect.equal 0 model1.pacing.tLeft
                     , \_ -> Expect.equal True hasSchedule
                     , \_ ->
                         Expect.equal True
-                            (List.any ((==) "Tempo scaduto!") model1.log)
+                            (List.any ((==) "Tempo scaduto!") model1.pacing.log)
                     ]
                     ()
         , test "AFK wait expiry auto-steps" <|
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing (Match.beginWait humanOnTurn) 4
-                        in
-                        { m | afkLeft = Just 50 }
+                        setPacing (\p -> { p | afkLeft = Just 50 })
+                            (playing (Match.beginWait humanOnTurn) 4)
 
                     ( model1, _ ) =
                         Table.step (Table.Clock 100) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False (Match.isWaiting model1.match)
-                    , \_ -> Expect.equal Nothing model1.afkLeft
+                    [ \_ -> Expect.equal False (Match.isWaiting model1.pacing.match)
+                    , \_ -> Expect.equal Nothing model1.pacing.afkLeft
                     , \_ ->
                         Expect.equal True
-                            (List.any (String.contains "10 secondi finiti") model1.log)
+                            (List.any (String.contains "10 secondi finiti") model1.pacing.log)
                     ]
                     ()
         , test "Clock drains scheduleLeft and runs schedule" <|
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing cpuOnTurn 3
-                        in
-                        { m | scheduleLeft = Just 50 }
+                        setPacing (\p -> { p | scheduleLeft = Just 50 })
+                            (playing cpuOnTurn 3)
 
                     ( model1, effects ) =
                         Table.step (Table.Clock 100) baseConfig model0
@@ -284,7 +276,7 @@ clockTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Schedule _ _ ->
+                                    Pacing.Schedule _ _ ->
                                         True
 
                                     _ ->
@@ -293,7 +285,7 @@ clockTests =
                             effects
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Nothing model1.scheduleLeft
+                    [ \_ -> Expect.equal Nothing model1.pacing.scheduleLeft
                     , \_ -> Expect.equal True hasSchedule
                     ]
                     ()
@@ -316,7 +308,7 @@ answerResumeTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Schedule 8 _ ->
+                                    Pacing.Schedule 8 _ ->
                                         True
 
                                     _ ->
@@ -326,39 +318,36 @@ answerResumeTests =
                 in
                 Expect.all
                     [ \_ ->
-                        case Match.prompt model1.match of
+                        case Match.prompt model1.pacing.match of
                             Just (Regolamento r) ->
                                 Expect.equal RegPlay r.stage
 
                             _ ->
                                 Expect.fail "expected RegPlay after pick"
-                    , \_ -> Expect.equal 8 model1.scheduleId
+                    , \_ -> Expect.equal 8 model1.pacing.scheduleId
                     , \_ -> Expect.equal True hasSchedule
-                    , \_ -> Expect.equal Nothing model1.afkLeft
+                    , \_ -> Expect.equal Nothing model1.pacing.afkLeft
                     ]
                     ()
         , test "Resume from pause schedules 300ms" <|
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing humanOnTurn 11
-                        in
-                        { m | paused = True }
+                        setPacing (\p -> { p | paused = True })
+                            (playing humanOnTurn 11)
 
                     ( model1, effects ) =
                         Table.step (Table.Resume False) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False model1.paused
-                    , \_ -> Expect.equal 12 model1.scheduleId
+                    [ \_ -> Expect.equal False model1.pacing.paused
+                    , \_ -> Expect.equal 12 model1.pacing.scheduleId
                     , \_ ->
                         Expect.equal True
                             (List.any
                                 (\e ->
                                     case e of
-                                        Table.Schedule 12 300 ->
+                                        Pacing.Schedule 12 300 ->
                                             True
 
                                         _ ->
@@ -372,20 +361,20 @@ answerResumeTests =
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing humanOnTurn 0
-                        in
-                        { m
-                            | fxGen = 3
-                            , fxOverlay = { toast = Just { big = "X", sub = "" }, shout = Nothing, take = Nothing, jackpot = Nothing }
-                        }
+                        setPacing
+                            (\p ->
+                                { p
+                                    | fxGen = 3
+                                    , fxOverlay = { toast = Just { big = "X", sub = "" }, shout = Nothing, take = Nothing, jackpot = Nothing }
+                                }
+                            )
+                            (playing humanOnTurn 0)
 
                     ( model1, effects ) =
                         Table.step (Table.ClearFx 3) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Overlay.emptyOverlay model1.fxOverlay
+                    [ \_ -> Expect.equal Overlay.emptyOverlay model1.pacing.fxOverlay
                     , \_ -> Expect.equal [] effects
                     ]
                     ()
@@ -399,11 +388,8 @@ autoKickTests =
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing (Match.beginWait humanOnTurn) 5
-                        in
-                        { m | afkLeft = Just (toFloat Match.afkMs) }
+                        setPacing (\p -> { p | afkLeft = Just (toFloat Match.afkMs) })
+                            (playing (Match.beginWait humanOnTurn) 5)
 
                     cfg =
                         { baseConfig | autoForSeat = \_ -> True }
@@ -415,7 +401,7 @@ autoKickTests =
                         List.any
                             (\e ->
                                 case e of
-                                    Table.Schedule 6 _ ->
+                                    Pacing.Schedule 6 _ ->
                                         True
 
                                     _ ->
@@ -424,8 +410,8 @@ autoKickTests =
                             effects
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False (Match.isWaiting model1.match)
-                    , \_ -> Expect.equal Nothing model1.afkLeft
+                    [ \_ -> Expect.equal False (Match.isWaiting model1.pacing.match)
+                    , \_ -> Expect.equal Nothing model1.pacing.afkLeft
                     , \_ -> Expect.equal True hasSchedule
                     ]
                     ()
@@ -433,18 +419,15 @@ autoKickTests =
             \_ ->
                 let
                     model0 =
-                        let
-                            m =
-                                playing (Match.beginWait humanOnTurn) 5
-                        in
-                        { m | afkLeft = Just (toFloat Match.afkMs) }
+                        setPacing (\p -> { p | afkLeft = Just (toFloat Match.afkMs) })
+                            (playing (Match.beginWait humanOnTurn) 5)
 
                     ( model1, effects ) =
                         Table.step Table.AutoKick baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Match.isWaiting model1.match)
-                    , \_ -> Expect.equal model0.afkLeft model1.afkLeft
+                    [ \_ -> Expect.equal True (Match.isWaiting model1.pacing.match)
+                    , \_ -> Expect.equal model0.pacing.afkLeft model1.pacing.afkLeft
                     , \_ -> Expect.equal [] effects
                     ]
                     ()
@@ -462,13 +445,14 @@ baseConfig =
     }
 
 
+setPacing : (Pacing.State -> Pacing.State) -> Table.Model -> Table.Model
+setPacing f model =
+    { model | pacing = f model.pacing }
+
+
 playing : Match.Match -> Int -> Table.Model
 playing m scheduleId =
-    let
-        model =
-            Table.withMatch m
-    in
-    { model | scheduleId = scheduleId }
+    setPacing (\p -> { p | scheduleId = scheduleId }) (Table.withMatch m)
 
 
 card : Int -> String -> String -> Bool -> Match.Card

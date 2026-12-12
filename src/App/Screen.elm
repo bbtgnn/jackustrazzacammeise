@@ -217,14 +217,14 @@ rematchHost hostModel =
 -}
 syncLocal : LocalTable.Model -> Screen -> Maybe Screen
 syncLocal localModel screen =
-    syncPlay (Local localModel) (Match.isOver localModel.match) screen
+    syncPlay (Local localModel) (Match.isOver localModel.pacing.match) screen
 
 
 {-| Place Host model on Table/Over; Table→Over when Match is finished.
 -}
 syncHost : HostTable.Model -> Screen -> Maybe Screen
 syncHost hostModel screen =
-    syncPlay (Host hostModel) (Match.isOver hostModel.match) screen
+    syncPlay (Host hostModel) (Match.isOver hostModel.pacing.match) screen
 
 
 {-| Update Local/Host Match; move Table→Over when the Match is finished.
@@ -233,10 +233,18 @@ syncMatch : Match.Match -> Screen -> Maybe Screen
 syncMatch m screen =
     case play screen of
         Just (Local localModel) ->
-            syncPlay (Local { localModel | match = m }) (Match.isOver m) screen
+            let
+                pacing =
+                    localModel.pacing
+            in
+            syncPlay (Local { localModel | pacing = { pacing | match = m } }) (Match.isOver m) screen
 
         Just (Host hostModel) ->
-            syncPlay (Host { hostModel | match = m }) (Match.isOver m) screen
+            let
+                pacing =
+                    hostModel.pacing
+            in
+            syncPlay (Host { hostModel | pacing = { pacing | match = m } }) (Match.isOver m) screen
 
         _ ->
             Nothing
@@ -398,10 +406,10 @@ match : Screen -> Maybe Match.Match
 match screen =
     case play screen of
         Just (Local localModel) ->
-            Just localModel.match
+            Just localModel.pacing.match
 
         Just (Host hostModel) ->
-            Just hostModel.match
+            Just hostModel.pacing.match
 
         Just (Guest _) ->
             Nothing

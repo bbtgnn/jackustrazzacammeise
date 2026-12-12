@@ -87,24 +87,24 @@ type Model
 fromLocal : LocalTable.Model -> Model
 fromLocal local =
     Local
-        { winnerName = local.winnerName
-        , match = local.match
-        , fxOverlay = local.fxOverlay
+        { winnerName = local.pacing.winnerName
+        , match = local.pacing.match
+        , fxOverlay = local.pacing.fxOverlay
         }
 
 
 fromHost : HostTable.Model -> Model
 fromHost host =
     Host
-        { winnerName = host.winnerName
-        , match = host.match
-        , fxOverlay = host.fxOverlay
+        { winnerName = host.pacing.winnerName
+        , match = host.pacing.match
+        , fxOverlay = host.pacing.fxOverlay
         , rematch =
             { presence = host.presence
             , bindings = host.bindings
             , cpuFill = host.cpuFill
-            , scheduleId = host.scheduleId
-            , fxGen = host.fxGen
+            , scheduleId = host.pacing.scheduleId
+            , fxGen = host.pacing.fxGen
             }
         }
 
@@ -133,15 +133,21 @@ hydrateHost result =
                     HostTable.emptyModel
             in
             { empty | presence = seed.presence }
+
+        pacing0 =
+            base.pacing
     in
     { base
-        | match = result.match
-        , winnerName = result.winnerName
-        , fxOverlay = result.fxOverlay
+        | pacing =
+            { pacing0
+                | match = result.match
+                , winnerName = result.winnerName
+                , fxOverlay = result.fxOverlay
+                , scheduleId = seed.scheduleId
+                , fxGen = seed.fxGen
+            }
         , bindings = seed.bindings
         , cpuFill = seed.cpuFill
-        , scheduleId = seed.scheduleId
-        , fxGen = seed.fxGen
     }
 
 

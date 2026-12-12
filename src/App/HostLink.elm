@@ -95,9 +95,9 @@ rematch cfg settings seed host0 =
 
         plans =
             Host.rematchPlans
-                (List.map .name (Match.seats host0.match))
+                (List.map .name (Match.seats host0.pacing.match))
                 host0.bindings
-                (Match.seats host0.match)
+                (Match.seats host0.pacing.match)
                 present
 
         bindings =
@@ -108,8 +108,8 @@ rematch cfg settings seed host0 =
                 { plans = plans
                 , seed = seed
                 , minSeconds = settings.min
-                , scheduleId = host0.scheduleId
-                , fxGen = host0.fxGen
+                , scheduleId = host0.pacing.scheduleId
+                , fxGen = host0.pacing.fxGen
                 }
                 host0.presence
                 bindings
@@ -270,7 +270,7 @@ applyPeerOut cfg maybeDelta host0 out =
 
 handleAct : HostTable.Config -> String -> Protocol.Action -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
 handleAct cfg peer action host0 =
-    case Host.seatForPeer peer host0.bindings host0.match of
+    case Host.seatForPeer peer host0.bindings host0.pacing.match of
         Nothing ->
             ( host0, Cmd.none )
 
@@ -279,10 +279,10 @@ handleAct cfg peer action host0 =
                 intent =
                     Host.interpretAct action
                         { seat = seat
-                        , waiting = Match.isWaiting host0.match
-                        , next = Match.nextSeat host0.match
+                        , waiting = Match.isWaiting host0.pacing.match
+                        , next = Match.nextSeat host0.pacing.match
                         , waitSeq = host0.waitSeq
-                        , promptSeat = Match.promptSeat host0.match
+                        , promptSeat = Match.promptSeat host0.pacing.match
                         }
             in
             case intent of
@@ -290,7 +290,7 @@ handleAct cfg peer action host0 =
                     ( host0, Cmd.none )
 
                 Host.DoTap ->
-                    if host0.paused || host0.menuOpen || Match.isOver host0.match then
+                    if host0.pacing.paused || host0.pacing.menuOpen || Match.isOver host0.pacing.match then
                         ( host0, Cmd.none )
 
                     else
@@ -300,14 +300,14 @@ handleAct cfg peer action host0 =
                     HostTable.update (HostTable.Answer ans) cfg host0
 
                 Host.DoPause ->
-                    if host0.paused || Match.isOver host0.match || host0.menuOpen then
+                    if host0.pacing.paused || Match.isOver host0.pacing.match || host0.pacing.menuOpen then
                         ( host0, Cmd.none )
 
                     else
                         HostTable.update (HostTable.PauseMenu { pauseSeat = seat }) cfg host0
 
                 Host.DoResume ->
-                    if host0.paused && host0.pauseSeat == seat then
+                    if host0.pacing.paused && host0.pauseSeat == seat then
                         HostTable.update (HostTable.Resume False) cfg host0
 
                     else
@@ -327,20 +327,26 @@ handleAct cfg peer action host0 =
                                 host0.bindings
 
                         nm =
-                            Copy.seatName host0.match seat
+                            Copy.seatName host0.pacing.match seat
+
+                        pacing0 =
+                            host0.pacing
 
                         logged =
                             { host0
                                 | bindings = bindings1
-                                , log =
-                                    Copy.pushLog
-                                        (if on then
-                                            nm ++ ": autoplay attivo."
+                                , pacing =
+                                    { pacing0
+                                        | log =
+                                            Copy.pushLog
+                                                (if on then
+                                                    nm ++ ": autoplay attivo."
 
-                                         else
-                                            nm ++ ": autoplay spento."
-                                        )
-                                        host0.log
+                                                 else
+                                                    nm ++ ": autoplay spento."
+                                                )
+                                                pacing0.log
+                                    }
                             }
                     in
                     if on then
@@ -374,8 +380,8 @@ applyPresence cfg left rejoining host0 =
                             }
                 )
                 { bindings = host0.bindings
-                , match = host0.match
-                , logs = host0.log
+                , match = host0.pacing.match
+                , logs = host0.pacing.log
                 , needResolve = False
                 , needClear = False
                 }
@@ -415,13 +421,19 @@ applyPresence cfg left rejoining host0 =
             else
                 m3
 
+        pacing0 =
+            host0.pacing
+
         host1 =
-            { host0 | bindings = b2, match = m2, log = logs2 }
+            { host0
+                | bindings = b2
+                , pacing = { pacing0 | match = m2, log = logs2 }
+            }
 
         reschedule =
             afterLeft.needResolve || afterLeft.needClear
     in
-    if b2 /= host0.bindings || m4 /= host0.match then
+    if b2 /= host0.bindings || m4 /= host0.pacing.match then
         let
             ( host2, effects ) =
                 HostTable.step (HostTable.Commit m4 reschedule) cfg host1

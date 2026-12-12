@@ -1,6 +1,6 @@
 module Page.Table.Local exposing
     ( Config
-    , Effect(..)
+    , Effect
     , Model
     , Msg(..)
     , ViewConfig
@@ -13,7 +13,7 @@ module Page.Table.Local exposing
     , withMatch
     )
 
-{-| Local Table page TEA: Match + local chrome.
+{-| Local Table page TEA: nested Pacing + local chrome.
 Pure play loop is `begin`/`step` + Effect (test seam); `update`/`effectsToCmd` map Effect → Cmd.
 -}
 
@@ -23,11 +23,10 @@ import Copy
 import Domain.Deal as Deal
 import Domain.Match as Match exposing (Match)
 import Domain.Match.Types as MatchTypes exposing (Answer(..))
-import Fx.Overlay as Overlay exposing (Overlay)
+import Fx.Overlay as Overlay
 import Html exposing (Html)
-import Json.Encode as Encode
 import Page.Table.Felt as Felt
-import Page.Table.Pacing as Pacing
+import Page.Table.Pacing as Pacing exposing (Effect(..))
 import Ports
 import Process
 import Settings exposing (Settings, Speed)
@@ -41,19 +40,7 @@ import Ui.Focus as FocusIds
 
 
 type alias Model =
-    { match : Match
-    , paused : Bool
-    , menuOpen : Bool
-    , tLeft : Float
-    , scheduleId : Int
-    , scheduleLeft : Maybe Float
-    , afkLeft : Maybe Float
-    , swapSel : Maybe Int
-    , winnerName : Maybe String
-    , fxOverlay : Overlay
-    , fxGen : Int
-    , slapId : Maybe Int
-    , log : List String
+    { pacing : Pacing.State
     , seed : Int
     }
 
@@ -81,19 +68,7 @@ type alias ViewConfig msg =
 -}
 withMatch : Match -> Model
 withMatch m =
-    { match = m
-    , paused = False
-    , menuOpen = False
-    , tLeft = toFloat (Match.timerSet m)
-    , scheduleId = 0
-    , scheduleLeft = Nothing
-    , afkLeft = Nothing
-    , swapSel = Nothing
-    , winnerName = Nothing
-    , fxOverlay = Overlay.emptyOverlay
-    , fxGen = 0
-    , slapId = Nothing
-    , log = []
+    { pacing = Pacing.fromMatch m
     , seed = 1
     }
 
@@ -118,11 +93,8 @@ type Msg
     | FocusNoOp
 
 
-type Effect
-    = Schedule Int Int
-    | Media (List Encode.Value)
-    | Focus String
-    | SleepClearFx Int Int
+type alias Effect =
+    Pacing.Effect
 
 
 
@@ -194,20 +166,19 @@ begin cfg seed =
         sid =
             1
 
+        pacing =
+            let
+                base =
+                    Pacing.fromMatch m0
+            in
+            { base
+                | scheduleId = sid
+                , scheduleLeft = Just 900
+                , log = logs
+            }
+
         model =
-            { match = m0
-            , paused = False
-            , menuOpen = False
-            , tLeft = toFloat (Match.timerSet m0)
-            , scheduleId = sid
-            , scheduleLeft = Just 900
-            , afkLeft = Nothing
-            , swapSel = Nothing
-            , winnerName = Nothing
-            , fxOverlay = Overlay.emptyOverlay
-            , fxGen = 0
-            , slapId = Nothing
-            , log = logs
+            { pacing = pacing
             , seed = seed1
             }
     in
@@ -218,7 +189,7 @@ step : Msg -> Config -> Model -> ( Model, List Effect )
 step msg cfg model =
     case msg of
         Scheduled sid ->
-            if sid /= model.scheduleId then
+            if sid /= model.pacing.scheduleId then
                 ( model, [] )
 
             else
@@ -237,11 +208,11 @@ step msg cfg model =
             resumePlay auto cfg model
 
         ClearFx gen ->
-            if gen /= model.fxGen then
+            if gen /= model.pacing.fxGen then
                 ( model, [] )
 
             else
-                ( { model | fxOverlay = Overlay.emptyOverlay }, [] )
+                ( mapPacing (\p -> { p | fxOverlay = Overlay.emptyOverlay }) model, [] )
 
         AutoKick ->
             autoKick cfg model
@@ -253,7 +224,7 @@ step msg cfg model =
             swapToggle j cfg model
 
         SwapFinish ->
-            applyAnswer Done cfg { model | swapSel = Nothing }
+            applyAnswer Done cfg (mapPacing (\p -> { p | swapSel = Nothing }) model)
 
         PickTarget idx ->
             applyAnswer (PickFromTarget idx) cfg model
@@ -279,7 +250,7 @@ update msg cfg model =
         -- Process.sleep is heavily throttled in unfocused tabs while rAF may still
         -- run, which froze Match after Tempo scaduto under browser automation.
         model2 =
-            applyState (Pacing.armSchedule (toPacingEffects effects) (toState model1)) model1
+            { model1 | pacing = Pacing.armSchedule effects model1.pacing }
     in
     ( model2, effectsToCmd effects )
 
@@ -322,37 +293,45 @@ subscriptions _ =
 
 pauseMenu : Model -> ( Model, List Effect )
 pauseMenu model =
-    if Match.isOver model.match then
+    let
+        p =
+            model.pacing
+    in
+    if Match.isOver p.match then
         ( model, [] )
 
-    else if model.paused then
-        ( { model | menuOpen = True }
+    else if p.paused then
+        ( mapPacing (\x -> { x | menuOpen = True }) model
         , [ Focus (Dialog.dialogSpec "pause-title").focusId ]
         )
 
     else
-        ( { model
-            | paused = True
-            , menuOpen = True
-            , afkLeft = Just (toFloat Match.afkMs)
-            , log = Copy.pushLog "Pausa (max 10 secondi)." model.log
-          }
+        ( mapPacing
+            (\x ->
+                { x
+                    | paused = True
+                    , menuOpen = True
+                    , afkLeft = Just (toFloat Match.afkMs)
+                    , log = Copy.pushLog "Pausa (max 10 secondi)." x.log
+                }
+            )
+            model
         , [ Focus (Dialog.dialogSpec "pause-title").focusId ]
         )
 
 
 swapToggle : Int -> Config -> Model -> ( Model, List Effect )
 swapToggle j cfg model =
-    case model.swapSel of
+    case model.pacing.swapSel of
         Nothing ->
-            ( { model | swapSel = Just j }, [] )
+            ( mapPacing (\p -> { p | swapSel = Just j }) model, [] )
 
         Just a ->
             if a == j then
-                ( { model | swapSel = Nothing }, [] )
+                ( mapPacing (\p -> { p | swapSel = Nothing }) model, [] )
 
             else
-                applyAnswer (SwapSeats a j) cfg { model | swapSel = Nothing }
+                applyAnswer (SwapSeats a j) cfg (mapPacing (\p -> { p | swapSel = Nothing }) model)
 
 
 
@@ -363,7 +342,7 @@ autoKick : Config -> Model -> ( Model, List Effect )
 autoKick cfg model =
     let
         m =
-            model.match
+            model.pacing.match
 
         promptI =
             Maybe.withDefault -1 (Match.promptSeat m)
@@ -380,21 +359,24 @@ autoKick cfg model =
 
 runSchedule : Config -> Model -> ( Model, List Effect )
 runSchedule cfg model =
-    applyOutcome model (Pacing.runSchedule (pacingCfg cfg) (toState model))
+    applyOutcome model (Pacing.runSchedule (pacingCfg cfg) model.pacing)
 
 
 afterMatch : Config -> Model -> Match -> Bool -> ( Model, List Effect )
 afterMatch cfg prevModel m reschedule =
-    applyOutcome prevModel (Pacing.afterMatch (pacingCfg cfg) (toState prevModel) m reschedule)
+    applyOutcome prevModel (Pacing.afterMatch (pacingCfg cfg) prevModel.pacing m reschedule)
 
 
 humanTap : Config -> Model -> ( Model, List Effect )
 humanTap cfg model =
     let
+        p =
+            model.pacing
+
         m =
-            model.match
+            p.match
     in
-    if model.paused || model.menuOpen || Match.isOver m || not (Match.isWaiting m) then
+    if p.paused || p.menuOpen || Match.isOver m || not (Match.isWaiting m) then
         ( model, [] )
 
     else
@@ -403,21 +385,25 @@ humanTap cfg model =
 
 applyAnswer : Answer -> Config -> Model -> ( Model, List Effect )
 applyAnswer ans cfg model =
-    if model.paused || Match.isOver model.match then
+    let
+        p =
+            model.pacing
+    in
+    if p.paused || Match.isOver p.match then
         ( model, [] )
 
     else
-        afterMatch cfg model (Match.apply (MatchTypes.Answer ans) model.match) True
+        afterMatch cfg model (Match.apply (MatchTypes.Answer ans) p.match) True
 
 
 resumePlay : Bool -> Config -> Model -> ( Model, List Effect )
 resumePlay auto cfg model =
     let
         ( model1, effects ) =
-            applyOutcome model (Pacing.resumePlay auto (pacingCfg cfg) (toState model))
+            applyOutcome model (Pacing.resumePlay auto (pacingCfg cfg) model.pacing)
 
         focusRestore =
-            if model.paused && not model1.paused then
+            if model.pacing.paused && not model1.pacing.paused then
                 [ Focus FocusIds.pauseFocusRestore ]
 
             else
@@ -428,7 +414,7 @@ resumePlay auto cfg model =
 
 tickClock : Float -> Config -> Model -> ( Model, List Effect )
 tickClock dtMs cfg model =
-    applyOutcome model (Pacing.tickClock dtMs (pacingCfg cfg) (toState model))
+    applyOutcome model (Pacing.tickClock dtMs (pacingCfg cfg) model.pacing)
 
 
 pacingCfg : Config -> Pacing.Config
@@ -438,86 +424,14 @@ pacingCfg cfg =
     }
 
 
-toState : Model -> Pacing.State
-toState model =
-    { match = model.match
-    , paused = model.paused
-    , menuOpen = model.menuOpen
-    , tLeft = model.tLeft
-    , scheduleId = model.scheduleId
-    , scheduleLeft = model.scheduleLeft
-    , afkLeft = model.afkLeft
-    , swapSel = model.swapSel
-    , winnerName = model.winnerName
-    , fxOverlay = model.fxOverlay
-    , fxGen = model.fxGen
-    , slapId = model.slapId
-    , log = model.log
-    }
-
-
-applyState : Pacing.State -> Model -> Model
-applyState s model =
-    { model
-        | match = s.match
-        , paused = s.paused
-        , menuOpen = s.menuOpen
-        , tLeft = s.tLeft
-        , scheduleId = s.scheduleId
-        , scheduleLeft = s.scheduleLeft
-        , afkLeft = s.afkLeft
-        , swapSel = s.swapSel
-        , winnerName = s.winnerName
-        , fxOverlay = s.fxOverlay
-        , fxGen = s.fxGen
-        , slapId = s.slapId
-        , log = s.log
-    }
-
-
-toPacingEffects : List Effect -> List Pacing.Effect
-toPacingEffects effects =
-    List.map
-        (\e ->
-            case e of
-                Schedule sid ms ->
-                    Pacing.Schedule sid ms
-
-                Media vals ->
-                    Pacing.Media vals
-
-                Focus id ->
-                    Pacing.Focus id
-
-                SleepClearFx gen ms ->
-                    Pacing.SleepClearFx gen ms
-        )
-        effects
-
-
-fromPacingEffects : List Pacing.Effect -> List Effect
-fromPacingEffects effects =
-    List.map
-        (\e ->
-            case e of
-                Pacing.Schedule sid ms ->
-                    Schedule sid ms
-
-                Pacing.Media vals ->
-                    Media vals
-
-                Pacing.Focus id ->
-                    Focus id
-
-                Pacing.SleepClearFx gen ms ->
-                    SleepClearFx gen ms
-        )
-        effects
-
-
 applyOutcome : Model -> Pacing.Outcome -> ( Model, List Effect )
 applyOutcome model outcome =
-    ( applyState outcome.state model, fromPacingEffects outcome.effects )
+    ( { model | pacing = outcome.state }, outcome.effects )
+
+
+mapPacing : (Pacing.State -> Pacing.State) -> Model -> Model
+mapPacing f model =
+    { model | pacing = f model.pacing }
 
 
 
@@ -526,17 +440,21 @@ applyOutcome model outcome =
 
 view : ViewConfig msg -> Model -> Html msg
 view cfg model =
+    let
+        p =
+            model.pacing
+    in
     Felt.view (feltConfig cfg)
         (Felt.fromMatch
-            { match = model.match
-            , tLeft = model.tLeft
-            , afkLeft = model.afkLeft
-            , slapId = model.slapId
-            , log = model.log
-            , paused = model.paused
-            , menuOpen = model.menuOpen
-            , swapSel = model.swapSel
-            , fxOverlay = model.fxOverlay
+            { match = p.match
+            , tLeft = p.tLeft
+            , afkLeft = p.afkLeft
+            , slapId = p.slapId
+            , log = p.log
+            , paused = p.paused
+            , menuOpen = p.menuOpen
+            , swapSel = p.swapSel
+            , fxOverlay = p.fxOverlay
             , autoForSeat = cfg.autoForSeat
             }
         )
@@ -561,7 +479,3 @@ feltConfig cfg =
     , motionMsg = cfg.motionMsg
     , reducedMotion = cfg.reducedMotion
     }
-
-
-
--- HELPERS
