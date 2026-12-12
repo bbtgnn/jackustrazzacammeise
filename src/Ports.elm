@@ -8,8 +8,8 @@ port module Ports exposing
     , settingsSave
     )
 
-{-| Port stubs for Peer (Table wire), Media (FX), and settings storage.
-Wired later; empty subscriptions / no-op Cmds are fine for the shell.
+{-| Peer (Table wire via PeerRoom), Media (FX), and settings storage.
+`peerCmd` ops: join/leave/presence/emit; `peerSub` events: joined/error/peers/st/act/left/host-gone.
 -}
 
 import Json.Encode as Encode

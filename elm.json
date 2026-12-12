@@ -11,7 +11,8 @@
             "elm/html": "1.0.1",
             "elm/json": "1.1.4",
             "elm/time": "1.0.0",
-            "phollyer/elm-motion": "4.0.2"
+            "phollyer/elm-motion": "4.0.2",
+            "the-sett/elm-state-machines": "1.0.1"
         },
         "indirect": {
             "avh4/elm-color": "1.0.0",

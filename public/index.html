@@ -105,8 +105,16 @@ h1{font-size:clamp(32px,9.5vw,52px);line-height:1.08;margin:6px 0 0;text-align:c
 .big{min-height:56px;border-radius:16px;background:var(--acc);color:#2a1206;font-family:Bungee;font-size:20px;padding:0 22px;box-shadow:0 4px 0 #b37f1a}
 .big:active{transform:translateY(2px);box-shadow:0 2px 0 #b37f1a}
 .big:disabled{opacity:.45;box-shadow:none;transform:none}
+.big.alt{background:var(--sea);color:#fff;box-shadow:0 4px 0 #24618f}
 .ghost{min-height:48px;padding:0 16px;color:var(--mute);text-decoration:underline}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.join{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.join input{text-transform:uppercase;font-family:Bungee;letter-spacing:.2em;font-size:20px}
+.code{font-family:Bungee;letter-spacing:.12em;color:#fff;background:rgba(0,0,0,.3);padding:0 10px;border-radius:10px}
+.lpl{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.lpl li{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 14px;border-radius:12px;background:rgba(0,0,0,.24);font-weight:600}
+.lpl em{font-style:normal;font-size:12px;background:var(--acc);color:#2a1206;border-radius:999px;padding:1px 8px}
+.lpl em.y{background:var(--sea);color:#fff}
 
 /* game / felt */
 #game,.game{height:100dvh;display:flex;flex-direction:column;gap:8px;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));max-width:640px;margin:0 auto}
@@ -180,6 +188,7 @@ h1{font-size:clamp(32px,9.5vw,52px);line-height:1.08;margin:6px 0 0;text-align:c
 </head>
 <body>
 <div id="app"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="elm.js"></script>
 <script>
 (function () {
@@ -502,9 +511,365 @@ h1{font-size:clamp(32px,9.5vw,52px);line-height:1.08;margin:6px 0 0;text-align:c
       }
     }
   }
+  /* ---------- PeerRoom (oracle port) behind peerCmd / peerSub ---------- */
+  var PREFIX = "jusc-ucs-";
+  var ICE = {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:global.stun.twilio.com:3478" }
+    ]
+  };
+  var PeerRoom = {
+    join: function (code, isHost) {
+      return new Promise(function (res, rej) {
+        var Peer = window.Peer;
+        if (!Peer) {
+          rej({ code: "network" });
+          return;
+        }
+        var peer;
+        try {
+          peer = isHost ? new Peer(PREFIX + code, { config: ICE }) : new Peer({ config: ICE });
+        } catch (e) {
+          rej({ code: "network" });
+          return;
+        }
+        var done = false;
+        var me = null;
+        var hostConn = null;
+        var pres = {};
+        var open = true;
+        var lis = {};
+        var plis = [];
+        var conns = new Map();
+        var peersMap = new Map();
+        var fail = function (c) {
+          if (done) return;
+          done = true;
+          open = false;
+          try { peer.destroy(); } catch (e) {}
+          rej({ code: c });
+        };
+        var snap = function () { return Array.from(peersMap.values()); };
+        var mk = function (id, pr) {
+          return Object.freeze({
+            peer: id,
+            presence: Object.freeze(pr && typeof pr === "object" ? Object.assign({}, pr) : {}),
+            sameTab: id === me,
+            isMe: id === me,
+            kind: "viewer",
+            by: null,
+            guest: false,
+            updatedAt: Date.now()
+          });
+        };
+        var fire = function (j, l, u) {
+          var ch = { peers: snap(), joined: j, left: l, updated: u };
+          plis.forEach(function (f) {
+            try { f(ch); } catch (e) { console.error(e); }
+          });
+        };
+        var deliver = function (topic, data, from) {
+          (lis[topic] || []).slice().forEach(function (f) {
+            try {
+              f({
+                topic: topic,
+                data: data,
+                peer: from,
+                isMe: from === me,
+                sameTab: from === me,
+                kind: "viewer",
+                by: null,
+                guest: false
+              });
+            } catch (e) {
+              console.error(e);
+            }
+          });
+        };
+        var sendAll = function (msg, except) {
+          conns.forEach(function (c, id) {
+            if (id !== except && c.open) {
+              try { c.send(msg); } catch (e) {}
+            }
+          });
+        };
+        var listMsg = function () {
+          return { t: "peers", list: snap().map(function (p) { return [p.peer, p.presence]; }) };
+        };
+        function setList(list) {
+          var old = peersMap;
+          var nm = new Map();
+          var j = [];
+          var u = [];
+          var l = [];
+          list.forEach(function (x) {
+            if (!Array.isArray(x) || typeof x[0] !== "string") return;
+            var id = x[0];
+            var o = old.get(id);
+            var p =
+              o && JSON.stringify(o.presence) === JSON.stringify(x[1] || {})
+                ? o
+                : mk(id, x[1]);
+            nm.set(id, p);
+            if (!o) j.push(p);
+            else if (o !== p) u.push(p);
+          });
+          if (me && !nm.has(me)) nm.set(me, old.get(me) || mk(me, pres));
+          old.forEach(function (p, id) {
+            if (!nm.has(id)) l.push(p);
+          });
+          peersMap = nm;
+          if (j.length || l.length || u.length) fire(j, l, u);
+        }
+        function onHostData(from, d) {
+          if (!d || typeof d !== "object") return;
+          if (d.t === "pres" && d.presence && typeof d.presence === "object") {
+            var ex = peersMap.has(from);
+            var p = mk(from, d.presence);
+            peersMap.set(from, p);
+            fire(ex ? [] : [p], [], ex ? [p] : []);
+            sendAll(listMsg());
+          } else if (d.t === "ev" && typeof d.topic === "string") {
+            deliver(d.topic, d.data, from);
+            if (d.topic !== "act") sendAll({ t: "ev", topic: d.topic, data: d.data, from: from }, from);
+          }
+        }
+        function onGuestData(d) {
+          if (!d || typeof d !== "object") return;
+          if (d.t === "peers" && Array.isArray(d.list)) setList(d.list);
+          else if (d.t === "ev" && typeof d.topic === "string") {
+            deliver(d.topic, d.data, typeof d.from === "string" ? d.from : PREFIX + code);
+          }
+        }
+        var api = {
+          name: code,
+          emit: async function (topic, data) {
+            if (isHost) {
+              deliver(topic, data, me);
+              sendAll({ t: "ev", topic: topic, data: data, from: me });
+            } else {
+              if (hostConn && hostConn.open) {
+                try { hostConn.send({ t: "ev", topic: topic, data: data }); } catch (e) {}
+              }
+              deliver(topic, data, me);
+            }
+          },
+          on: function (t, f) {
+            (lis[t] = lis[t] || []).push(f);
+            return function () {
+              lis[t] = (lis[t] || []).filter(function (x) { return x !== f; });
+            };
+          },
+          presence: async function (p) {
+            Object.assign(pres, p);
+            var mp = mk(me, pres);
+            peersMap.set(me, mp);
+            if (isHost) {
+              fire([], [], [mp]);
+              sendAll(listMsg());
+            } else if (hostConn && hostConn.open) {
+              try { hostConn.send({ t: "pres", presence: pres }); } catch (e) {}
+            }
+          },
+          peers: function () { return snap(); },
+          onPeers: function (f) {
+            plis.push(f);
+            setTimeout(function () {
+              f({ peers: snap(), joined: snap(), left: [], updated: [] });
+            }, 0);
+            return function () {
+              var k = plis.indexOf(f);
+              if (k >= 0) plis.splice(k, 1);
+            };
+          },
+          leave: async function () {
+            open = false;
+            try { peer.destroy(); } catch (e) {}
+          },
+          connected: function () { return !!(peer && !peer.disconnected); }
+        };
+        var giveUp = setTimeout(function () { fail("network"); }, 20000);
+        peer.on("open", function (id) {
+          me = id;
+          peersMap.set(me, mk(me, pres));
+          if (isHost) {
+            clearTimeout(giveUp);
+            done = true;
+            res(api);
+            return;
+          }
+          hostConn = peer.connect(PREFIX + code, { reliable: true, serialization: "json" });
+          hostConn.on("open", function () {
+            clearTimeout(giveUp);
+            if (done) return;
+            done = true;
+            res(api);
+          });
+          hostConn.on("data", onGuestData);
+          hostConn.on("close", function () {
+            if (!open) return;
+            var hp = peersMap.get(PREFIX + code);
+            var mine = peersMap.get(me);
+            peersMap = new Map([[me, mine]]);
+            fire([], hp ? [hp] : [], []);
+          });
+          hostConn.on("error", function () {});
+        });
+        peer.on("error", function (e) {
+          var t = e && e.type;
+          if (!done) {
+            fail(t === "unavailable-id" ? "taken" : t === "peer-unavailable" ? "nohost" : "network");
+          }
+        });
+        peer.on("disconnected", function () {
+          if (open) {
+            try { peer.reconnect(); } catch (e) {}
+          }
+        });
+        if (isHost) {
+          peer.on("connection", function (c) {
+            c.on("open", function () {
+              conns.set(c.peer, c);
+              if (!peersMap.has(c.peer)) {
+                var p = mk(c.peer, {});
+                peersMap.set(c.peer, p);
+                fire([p], [], []);
+              }
+              try { c.send(listMsg()); } catch (e) {}
+            });
+            c.on("data", function (d) { onHostData(c.peer, d); });
+            c.on("close", function () {
+              conns.delete(c.peer);
+              var p = peersMap.get(c.peer);
+              if (p) {
+                peersMap.delete(c.peer);
+                fire([], [p], []);
+                sendAll(listMsg());
+              }
+            });
+            c.on("error", function () {});
+          });
+        }
+      });
+    }
+  };
+
+  var room = null;
+  var roomUnsub = [];
+  var hostGoneTimer = 0;
+  var hostPeerId = null;
+  var roomRole = null;
+
+  function peerSend(msg) {
+    if (app.ports && app.ports.peerSub) app.ports.peerSub.send(msg);
+  }
+
+  function clearRoom() {
+    roomUnsub.forEach(function (u) {
+      try { u(); } catch (e) {}
+    });
+    roomUnsub = [];
+    clearTimeout(hostGoneTimer);
+    hostGoneTimer = 0;
+    hostPeerId = null;
+    roomRole = null;
+    if (room) {
+      var r = room;
+      room = null;
+      try { r.leave(); } catch (e) {}
+    }
+  }
+
+  function wireRoom(r, code, isHost, name) {
+    clearTimeout(hostGoneTimer);
+    hostGoneTimer = 0;
+    hostPeerId = null;
+    roomRole = isHost ? "host" : "guest";
+    room = r;
+    roomUnsub.forEach(function (u) {
+      try { u(); } catch (e) {}
+    });
+    roomUnsub = [];
+    roomUnsub.push(
+      r.onPeers(function (ch) {
+        var peers = (ch.peers || []).map(function (p) {
+          return {
+            peer: p.peer,
+            presence: p.presence || {},
+            sameTab: !!p.sameTab
+          };
+        });
+        peerSend({ t: "peers", peers: peers, joined: ch.joined || [], left: ch.left || [], updated: ch.updated || [] });
+        if (!isHost) {
+          var h = peers.find(function (p) {
+            return p.presence && p.presence.role === "host" && !p.sameTab;
+          });
+          if (h) {
+            hostPeerId = h.peer;
+            clearTimeout(hostGoneTimer);
+            hostGoneTimer = 0;
+          } else if (hostPeerId && !hostGoneTimer) {
+            var prev = hostPeerId;
+            hostGoneTimer = setTimeout(function () {
+              if (!room) return;
+              var still = room.peers().some(function (p) { return p.peer === prev; });
+              if (!still) peerSend({ t: "host-gone" });
+            }, 5000);
+          }
+        }
+      })
+    );
+    roomUnsub.push(
+      r.on("st", function (m) {
+        peerSend({ t: "st", peer: m.peer, data: m.data });
+      })
+    );
+    roomUnsub.push(
+      r.on("act", function (m) {
+        peerSend({ t: "act", peer: m.peer, data: m.data });
+      })
+    );
+    var mePeer = (r.peers().find(function (p) { return p.sameTab; }) || {}).peer || (isHost ? PREFIX + code : "");
+    peerSend({ t: "joined", peer: mePeer, code: code, role: isHost ? "host" : "guest" });
+    r.presence({ name: name, role: isHost ? "host" : "guest", t: Date.now() }).catch(function () {});
+    if (!isHost) {
+      r.emit("act", { k: "hi" }).catch(function () {});
+    }
+  }
+
   var app = Elm.Main.init({ node: document.getElementById("app") });
   if (app.ports) {
-    if (app.ports.peerCmd) app.ports.peerCmd.subscribe(function () {});
+    if (app.ports.peerCmd) {
+      app.ports.peerCmd.subscribe(function (cmd) {
+        if (!cmd || typeof cmd !== "object") return;
+        var op = cmd.op;
+        if (op === "join") {
+          var code = String(cmd.code || "").toLowerCase();
+          var isHost = !!cmd.host;
+          var name = String(cmd.name || "Giocatore").slice(0, 12);
+          clearRoom();
+          PeerRoom.join(code, isHost)
+            .then(function (r) {
+              wireRoom(r, code, isHost, name);
+            })
+            .catch(function (e) {
+              peerSend({ t: "error", code: (e && e.code) || "network" });
+            });
+        } else if (op === "leave") {
+          if (roomRole === "host" && room) {
+            try { room.emit("st", { closed: 1 }); } catch (e) {}
+          }
+          clearRoom();
+          peerSend({ t: "left" });
+        } else if (op === "presence" && room) {
+          room.presence(cmd.presence || {}).catch(function () {});
+        } else if (op === "emit" && room) {
+          room.emit(String(cmd.topic || ""), cmd.data).catch(function () {});
+        }
+      });
+    }
     if (app.ports.mediaCmd) {
       app.ports.mediaCmd.subscribe(function (e) {
         applyFx(e);
