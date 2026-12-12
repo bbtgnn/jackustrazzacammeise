@@ -81,7 +81,7 @@ handleSetup msgs setupMsg model =
                             ( local1, effects ) =
                                 LocalTable.begin (Sync.localConfig model1) model1.env.seed
                         in
-                        Sync.applyLocal model1 Nothing local1 (Sync.localEffectsToCmd effects) msgs.local
+                        Sync.applyLocal model1 Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
 
                 Setup.RequestEnterLobby ->
                     let
@@ -223,7 +223,7 @@ handleOver msgs overMsg model =
                             in
                             case Screen.rematchLocal local1 model1.screen of
                                 Just screen ->
-                                    Sync.applyLocal { model1 | screen = screen } Nothing local1 (Sync.localEffectsToCmd effects) msgs.local
+                                    Sync.applyLocal { model1 | screen = screen } Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
 
                                 Nothing ->
                                     ( model1, mapped )

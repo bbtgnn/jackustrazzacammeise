@@ -5,6 +5,7 @@ module Page.Table.Local exposing
     , Msg(..)
     , ViewConfig
     , begin
+    , effectsToCmd
     , emptyModel
     , match
     , step
@@ -15,7 +16,7 @@ module Page.Table.Local exposing
     )
 
 {-| Local Table page TEA: Match + local chrome.
-Pure play loop is `begin`/`step` + Effect (test seam); `update` maps Effect → Cmd.
+Pure play loop is `begin`/`step` + Effect (test seam); `update`/`effectsToCmd` map Effect → Cmd.
 -}
 
 import Anim.Engine.Transition as Transition
@@ -292,11 +293,11 @@ update msg cfg model =
         model2 =
             applyState (Pacing.armSchedule (toPacingEffects effects) (toState model1)) model1
     in
-    ( model2, mapEffects effects )
+    ( model2, effectsToCmd effects )
 
 
-mapEffects : List Effect -> Cmd Msg
-mapEffects effects =
+effectsToCmd : List Effect -> Cmd Msg
+effectsToCmd effects =
     effects
         |> List.map
             (\e ->

@@ -106,52 +106,13 @@ update msg model =
 
         LocalMsg localMsg ->
             -- Screen.local also reads Over payloads; only drive Table TEA on Table.
-            if not (Screen.isTable model.screen) then
-                ( model, Cmd.none )
-
-            else
-                case Screen.local model.screen of
-                    Just local0 ->
-                        let
-                            ( local1, cmd ) =
-                                LocalTable.update localMsg (Sync.localConfig model) local0
-                        in
-                        Sync.applyLocal model (Just local0) local1 cmd LocalMsg
-
-                    Nothing ->
-                        ( model, Cmd.none )
+            Sync.driveLocal model localMsg LocalMsg
 
         HostMsg hostMsg ->
-            if not (Screen.isTable model.screen) then
-                ( model, Cmd.none )
-
-            else
-                case Screen.host model.screen of
-                    Just host0 ->
-                        let
-                            ( host1, cmd ) =
-                                HostTable.update hostMsg (Sync.hostConfig model) host0
-                        in
-                        Sync.applyHost model (Just host0) host1 cmd HostMsg
-
-                    Nothing ->
-                        ( model, Cmd.none )
+            Sync.driveHost model hostMsg HostMsg
 
         GuestMsg guestMsg ->
-            if not (Screen.isTable model.screen) then
-                ( model, Cmd.none )
-
-            else
-                case Screen.guest model.screen of
-                    Just guest0 ->
-                        let
-                            ( guest1, cmd ) =
-                                GuestTable.update guestMsg (Sync.guestConfig model) guest0
-                        in
-                        Sync.applyGuest model (Just guest0) guest1 cmd GuestMsg
-
-                    Nothing ->
-                        ( model, Cmd.none )
+            Sync.driveGuest model guestMsg GuestMsg
 
         OverMsg overMsg ->
             Route.handleOver msgs overMsg model
@@ -366,17 +327,17 @@ view model =
     else if Screen.isTable model.screen then
         case Screen.guest model.screen of
             Just guestModel ->
-                GuestTable.view (Sync.guestViewConfig model GuestMsg SetAuto LeaveTable GuestRequestPause MotionMsg) guestModel
+                Sync.viewGuest model GuestMsg SetAuto LeaveTable GuestRequestPause MotionMsg guestModel
 
             Nothing ->
                 case Screen.local model.screen of
                     Just localModel ->
-                        LocalTable.view (Sync.localViewConfig model LocalMsg SetSpeed SetAuto QuitToSetup MotionMsg) localModel
+                        Sync.viewLocal model LocalMsg SetSpeed SetAuto QuitToSetup MotionMsg localModel
 
                     Nothing ->
                         case Screen.host model.screen of
                             Just hostModel ->
-                                HostTable.view (Sync.hostViewConfig model HostMsg SetSpeed SetAuto LeaveTable MotionMsg) hostModel
+                                Sync.viewHost model HostMsg SetSpeed SetAuto LeaveTable MotionMsg hostModel
 
                             Nothing ->
                                 text ""

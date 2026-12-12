@@ -2,26 +2,30 @@ module Page.Sync exposing
     ( applyGuest
     , applyHost
     , applyLocal
+    , driveGuest
+    , driveHost
+    , driveLocal
     , guestConfig
-    , guestViewConfig
     , hostConfig
-    , hostViewConfig
     , localConfig
-    , localEffectsToCmd
-    , localViewConfig
-    , seatIsAuto
     , setAuto
+    , viewGuest
+    , viewHost
+    , viewLocal
     )
 
-{-| Screen sync + view config glue so Main stays a thin router.
+{-| Sole Root↔Table adapter: drive/view table TEA, apply nested results, setAuto.
+
+`*Config` stay public so HostOut/GuestOut/Route can cross the Table Config seam
+without Sync wrapping Out modules.
 -}
 
 import Anim.Engine.Transition as Transition
-import Browser.Dom as Dom
 import Domain.Match as Match
 import Env exposing (Env)
+import Html exposing (Html)
 import Local.Fx as Fx
-import Local.Settings as Settings exposing (Settings, Speed)
+import Local.Settings as Settings exposing (Speed)
 import Online.Connection as Conn
 import Online.Guest as OnlineGuest
 import Online.Protocol as Protocol
@@ -30,9 +34,7 @@ import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Page.Table.Shared as Shared
 import Ports
-import Process
 import Screen
-import Task
 
 
 type alias Root =
@@ -87,28 +89,58 @@ seatIsAuto model i =
             model.env.settings.auto
 
 
-localEffectsToCmd : List LocalTable.Effect -> Cmd LocalTable.Msg
-localEffectsToCmd effects =
-    effects
-        |> List.map
-            (\e ->
-                case e of
-                    LocalTable.Schedule sid ms ->
-                        -- Also armed on scheduleLeft+Clock; sleep covers hosts that starve timers/rAF.
-                        Process.sleep (toFloat ms)
-                            |> Task.perform (\_ -> LocalTable.Scheduled sid)
+driveLocal : Root -> LocalTable.Msg -> (LocalTable.Msg -> msg) -> ( Root, Cmd msg )
+driveLocal model localMsg toMsg =
+    if not (Screen.isTable model.screen) then
+        ( model, Cmd.none )
 
-                    LocalTable.Media vals ->
-                        vals |> List.map Ports.mediaCmd |> Cmd.batch
+    else
+        case Screen.local model.screen of
+            Just local0 ->
+                let
+                    ( local1, cmd ) =
+                        LocalTable.update localMsg (localConfig model) local0
+                in
+                applyLocal model (Just local0) local1 cmd toMsg
 
-                    LocalTable.Focus id ->
-                        Task.attempt (\_ -> LocalTable.FocusNoOp) (Dom.focus id)
+            Nothing ->
+                ( model, Cmd.none )
 
-                    LocalTable.SleepClearFx gen ms ->
-                        Process.sleep (toFloat ms)
-                            |> Task.perform (\_ -> LocalTable.ClearFx gen)
-            )
-        |> Cmd.batch
+
+driveHost : Root -> HostTable.Msg -> (HostTable.Msg -> msg) -> ( Root, Cmd msg )
+driveHost model hostMsg toMsg =
+    if not (Screen.isTable model.screen) then
+        ( model, Cmd.none )
+
+    else
+        case Screen.host model.screen of
+            Just host0 ->
+                let
+                    ( host1, cmd ) =
+                        HostTable.update hostMsg (hostConfig model) host0
+                in
+                applyHost model (Just host0) host1 cmd toMsg
+
+            Nothing ->
+                ( model, Cmd.none )
+
+
+driveGuest : Root -> GuestTable.Msg -> (GuestTable.Msg -> msg) -> ( Root, Cmd msg )
+driveGuest model guestMsg toMsg =
+    if not (Screen.isTable model.screen) then
+        ( model, Cmd.none )
+
+    else
+        case Screen.guest model.screen of
+            Just guest0 ->
+                let
+                    ( guest1, cmd ) =
+                        GuestTable.update guestMsg (guestConfig model) guest0
+                in
+                applyGuest model (Just guest0) guest1 cmd toMsg
+
+            Nothing ->
+                ( model, Cmd.none )
 
 
 applyLocal : Root -> Maybe LocalTable.Model -> LocalTable.Model -> Cmd LocalTable.Msg -> (LocalTable.Msg -> msg) -> ( Root, Cmd msg )
@@ -298,66 +330,75 @@ bumpMotion env prev prevMatch match overlay menuOpen over =
     { env | motion = motion }
 
 
-localViewConfig :
+viewLocal :
     Root
     -> (LocalTable.Msg -> msg)
     -> (Speed -> msg)
     -> (Bool -> msg)
     -> msg
     -> (Transition.AnimMsg -> msg)
-    -> LocalTable.ViewConfig msg
-localViewConfig model toMsg setSpeed setAutoMsg quitToSetup motionMsg =
-    { toMsg = toMsg
-    , setSpeed = setSpeed
-    , setAuto = setAutoMsg
-    , quitToSetup = quitToSetup
-    , motionMsg = motionMsg
-    , settings = model.env.settings
-    , motion = model.env.motion
-    , reducedMotion = model.env.reducedMotion
-    , autoForSeat = \i -> seatIsAuto model i
-    }
+    -> LocalTable.Model
+    -> Html msg
+viewLocal model toMsg setSpeed setAutoMsg quitToSetup motionMsg localModel =
+    LocalTable.view
+        { toMsg = toMsg
+        , setSpeed = setSpeed
+        , setAuto = setAutoMsg
+        , quitToSetup = quitToSetup
+        , motionMsg = motionMsg
+        , settings = model.env.settings
+        , motion = model.env.motion
+        , reducedMotion = model.env.reducedMotion
+        , autoForSeat = \i -> seatIsAuto model i
+        }
+        localModel
 
 
-hostViewConfig :
+viewHost :
     Root
     -> (HostTable.Msg -> msg)
     -> (Speed -> msg)
     -> (Bool -> msg)
     -> msg
     -> (Transition.AnimMsg -> msg)
-    -> HostTable.ViewConfig msg
-hostViewConfig model toMsg setSpeed setAutoMsg leaveTable motionMsg =
-    { toMsg = toMsg
-    , setSpeed = setSpeed
-    , setAuto = setAutoMsg
-    , leaveTable = leaveTable
-    , motionMsg = motionMsg
-    , settings = model.env.settings
-    , motion = model.env.motion
-    , reducedMotion = model.env.reducedMotion
-    , autoForSeat = \i -> seatIsAuto model i
-    }
+    -> HostTable.Model
+    -> Html msg
+viewHost model toMsg setSpeed setAutoMsg leaveTable motionMsg hostModel =
+    HostTable.view
+        { toMsg = toMsg
+        , setSpeed = setSpeed
+        , setAuto = setAutoMsg
+        , leaveTable = leaveTable
+        , motionMsg = motionMsg
+        , settings = model.env.settings
+        , motion = model.env.motion
+        , reducedMotion = model.env.reducedMotion
+        , autoForSeat = \i -> seatIsAuto model i
+        }
+        hostModel
 
 
-guestViewConfig :
+viewGuest :
     Root
     -> (GuestTable.Msg -> msg)
     -> (Bool -> msg)
     -> msg
     -> msg
     -> (Transition.AnimMsg -> msg)
-    -> GuestTable.ViewConfig msg
-guestViewConfig model toMsg setAutoMsg leaveTable guestRequestPause motionMsg =
-    { toMsg = toMsg
-    , setAuto = setAutoMsg
-    , leaveTable = leaveTable
-    , guestRequestPause = guestRequestPause
-    , motionMsg = motionMsg
-    , settings = model.env.settings
-    , motion = model.env.motion
-    , reducedMotion = model.env.reducedMotion
-    }
+    -> GuestTable.Model
+    -> Html msg
+viewGuest model toMsg setAutoMsg leaveTable guestRequestPause motionMsg guestModel =
+    GuestTable.view
+        { toMsg = toMsg
+        , setAuto = setAutoMsg
+        , leaveTable = leaveTable
+        , guestRequestPause = guestRequestPause
+        , motionMsg = motionMsg
+        , settings = model.env.settings
+        , motion = model.env.motion
+        , reducedMotion = model.env.reducedMotion
+        }
+        guestModel
 
 
 setAuto :
