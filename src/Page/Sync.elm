@@ -93,9 +93,10 @@ localEffectsToCmd effects =
         |> List.map
             (\e ->
                 case e of
-                    LocalTable.Schedule _ _ ->
-                        -- Armed on model.scheduleLeft by begin/update; drained by Clock.
-                        Cmd.none
+                    LocalTable.Schedule sid ms ->
+                        -- Also armed on scheduleLeft+Clock; sleep covers hosts that starve timers/rAF.
+                        Process.sleep (toFloat ms)
+                            |> Task.perform (\_ -> LocalTable.Scheduled sid)
 
                     LocalTable.Media vals ->
                         vals |> List.map Ports.mediaCmd |> Cmd.batch

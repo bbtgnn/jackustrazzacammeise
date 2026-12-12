@@ -20,6 +20,7 @@ Pure play loop is `begin`/`step` + Effect (test seam); `update` maps Effect → 
 
 import Anim.Engine.Transition as Transition
 import Browser.Dom as Dom
+import Browser.Events
 import Domain.Match as Match exposing (Match, Phase(..), Prompt(..), RegStage(..))
 import Html exposing (Html, b, button, div, header, li, main_, ol, p, small, span, text)
 import Html as Html
@@ -320,8 +321,11 @@ mapEffects effects =
         |> List.map
             (\e ->
                 case e of
-                    Schedule _ _ ->
-                        Cmd.none
+                    Schedule sid ms ->
+                        -- Belt-and-suspenders with scheduleLeft+Clock: some hosts
+                        -- throttle Time.every, others throttle Process.sleep / rAF.
+                        Process.sleep (toFloat ms)
+                            |> Task.perform (\_ -> Scheduled sid)
 
                     Media vals ->
                         vals
@@ -340,9 +344,11 @@ mapEffects effects =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    -- Time.every (not rAF): unfocused/automation tabs often freeze animation
-    -- frames while still delivering timers, which left Match stuck on CPU steps.
-    Time.every 50 (\_ -> Clock 50)
+    -- rAF + interval: CursorBrowser / background tabs often starve one or the other.
+    Sub.batch
+        [ Browser.Events.onAnimationFrameDelta Clock
+        , Time.every 100 (\_ -> Clock 100)
+        ]
 
 
 

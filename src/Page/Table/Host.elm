@@ -506,7 +506,10 @@ broadcast cfg model =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Browser.Events.onAnimationFrameDelta Clock
+    Sub.batch
+        [ Browser.Events.onAnimationFrameDelta Clock
+        , Time.every 100 (\_ -> Clock 100)
+        ]
 
 
 swapToggle : Int -> Config -> Model -> ( Model, List Effect )
