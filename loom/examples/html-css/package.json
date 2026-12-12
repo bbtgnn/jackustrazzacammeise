@@ -4,16 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "gen": "pnpm --filter @loom/cli run build && node ../../packages/cli/dist/cli.js gen design.json --out .",
-    "build": "pnpm run gen && ELM_HOME=${ELM_HOME:-../../.elm-home} elm make Main.elm --output=main.js",
-    "dev": "pnpm run build && serve -l 4173 ."
+    "gen": "pnpm --filter @loom/cli run build && node ../../packages/cli/dist/cli.js gen design.json --out . && cp loom.css public/loom.css",
+    "build": "pnpm run gen && ELM_HOME=${ELM_HOME:-../../.elm-home} elm-watch make --optimize",
+    "dev": "pnpm run gen && concurrently -k -n elm,design -c blue,magenta \"ELM_HOME=${ELM_HOME:-../../.elm-home} ELM_WATCH_HOST=127.0.0.1 elm-watch hot\" \"node scripts/watch-design.mjs\""
   },
   "dependencies": {
     "@loom/cli": "workspace:*",
     "@loom/preset-default": "workspace:*"
   },
   "devDependencies": {
+    "chokidar": "^3.6.0",
+    "concurrently": "^9.2.1",
     "elm": "0.19.1-6",
-    "serve": "^14.2.4"
+    "elm-watch": "2.0.0-beta.15"
   }
 }

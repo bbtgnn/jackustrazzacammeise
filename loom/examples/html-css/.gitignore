@@ -1,4 +1,5 @@
 elm-stuff/
-main.js
 loom.css
 Ui/Theme/*.elm
+public/main.js
+public/loom.css

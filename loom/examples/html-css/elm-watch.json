@@ -1,0 +1,10 @@
+{
+  "port": 4173,
+  "serve": "./public",
+  "targets": {
+    "Main": {
+      "inputs": ["Main.elm"],
+      "output": "public/main.js"
+    }
+  }
+}
