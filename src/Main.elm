@@ -4,25 +4,25 @@ module Main exposing (Msg(..), init, main, update, view)
 -}
 
 import Anim.Engine.Transition as Transition
+import App.Env as Env exposing (Env)
+import App.GuestLink as GuestLink
+import App.HostLink as HostLink
+import App.Route as Route
+import App.Screen as Screen
+import App.TableDriver as TableDriver
 import Browser
-import Env exposing (Env)
 import Html exposing (Html, text)
 import Json.Decode as Decode
 import Local.Settings as Settings exposing (Speed)
 import Online.Guest as OnlineGuest
-import Online.GuestOut as GuestOut
-import Online.HostOut as HostOut
 import Online.Protocol as Protocol
 import Page.Lobby as Lobby
 import Page.Over as Over
-import Page.Route as Route
 import Page.Setup as Setup
-import Page.Sync as Sync
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
-import Screen
 import Task
 import Time
 
@@ -103,13 +103,13 @@ update msg model =
 
         LocalMsg localMsg ->
             -- Screen.local also reads Over payloads; only drive Table TEA on Table.
-            Sync.driveLocal model localMsg LocalMsg
+            TableDriver.driveLocal model localMsg LocalMsg
 
         HostMsg hostMsg ->
-            Sync.driveHost model hostMsg HostMsg
+            TableDriver.driveHost model hostMsg HostMsg
 
         GuestMsg guestMsg ->
-            Sync.driveGuest model guestMsg GuestMsg
+            TableDriver.driveGuest model guestMsg GuestMsg
 
         OverMsg overMsg ->
             Route.handleOver msgs overMsg model
@@ -160,7 +160,7 @@ update msg model =
             persist (mapSettings (\s -> { s | speed = speed }) model)
 
         SetAuto auto ->
-            Sync.setAuto auto model LocalMsg HostMsg
+            TableDriver.setAuto auto model LocalMsg HostMsg
 
         QuitToSetup ->
             ( { model
@@ -179,7 +179,7 @@ update msg model =
                 Just guest0 ->
                     let
                         ( m2, cmd ) =
-                            Sync.applyGuest model (Just guest0) { guest0 | menuOpen = False } Cmd.none GuestMsg
+                            TableDriver.applyGuest model (Just guest0) { guest0 | menuOpen = False } Cmd.none GuestMsg
                     in
                     ( m2, Cmd.batch [ cmd, Ports.peerCmd (OnlineGuest.encodeEmitAct Protocol.Pause) ] )
 
@@ -189,9 +189,9 @@ update msg model =
         HostHeartbeat posix ->
             case Screen.host model.screen of
                 Just host0 ->
-                    case HostOut.heartbeat (Sync.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
+                    case HostLink.heartbeat (TableDriver.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
                         Just ( host1, cmd ) ->
-                            Sync.applyHost model (Just host0) host1 cmd HostMsg
+                            TableDriver.applyHost model (Just host0) host1 cmd HostMsg
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -219,15 +219,15 @@ update msg model =
             in
             case guest0 of
                 Just g0 ->
-                    case GuestOut.checkHostGone model.env.settings model.env.seed token g0 of
-                        GuestOut.Stay g1 gcmd extra ->
+                    case GuestLink.checkHostGone model.env.settings model.env.seed token g0 of
+                        GuestLink.Stay g1 gcmd extra ->
                             let
                                 ( m2, cmd ) =
-                                    Sync.applyGuest model (Just g0) g1 gcmd GuestMsg
+                                    TableDriver.applyGuest model (Just g0) g1 gcmd GuestMsg
                             in
                             ( m2, Cmd.batch [ cmd, extra ] )
 
-                        GuestOut.ToLobby lobby ->
+                        GuestLink.ToLobby lobby ->
                             ( { model
                                 | screen =
                                     Screen.enterLobby lobby model.screen
@@ -328,17 +328,17 @@ view model =
     else if Screen.isTable model.screen then
         case Screen.guest model.screen of
             Just guestModel ->
-                Sync.viewGuest model GuestMsg SetAuto LeaveTable GuestRequestPause MotionMsg guestModel
+                TableDriver.viewGuest model GuestMsg SetAuto LeaveTable GuestRequestPause MotionMsg guestModel
 
             Nothing ->
                 case Screen.local model.screen of
                     Just localModel ->
-                        Sync.viewLocal model LocalMsg SetSpeed SetAuto QuitToSetup MotionMsg localModel
+                        TableDriver.viewLocal model LocalMsg SetSpeed SetAuto QuitToSetup MotionMsg localModel
 
                     Nothing ->
                         case Screen.host model.screen of
                             Just hostModel ->
-                                Sync.viewHost model HostMsg SetSpeed SetAuto LeaveTable MotionMsg hostModel
+                                TableDriver.viewHost model HostMsg SetSpeed SetAuto LeaveTable MotionMsg hostModel
 
                             Nothing ->
                                 text ""

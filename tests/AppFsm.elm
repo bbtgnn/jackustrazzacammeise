@@ -4,6 +4,7 @@ module AppFsm exposing (tests)
 Extends former App FSM tests with Lobby + Setup payload.
 -}
 
+import App.Screen as Screen exposing (Event(..), TablePlay(..))
 import Domain.Match as Match
 import Expect
 import Online.Protocol exposing (Snapshot)
@@ -13,7 +14,6 @@ import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
-import Screen exposing (Event(..), TablePlay(..))
 import Test exposing (Test, describe, test)
 
 

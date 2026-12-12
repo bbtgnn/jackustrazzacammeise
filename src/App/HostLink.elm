@@ -1,4 +1,4 @@
-module Online.HostOut exposing
+module App.HostLink exposing
     ( Out(..)
     , beginFromLobby
     , handlePeer

@@ -1,4 +1,4 @@
-module Page.Sync exposing
+module App.TableDriver exposing
     ( applyGuest
     , applyHost
     , applyLocal
@@ -16,14 +16,15 @@ module Page.Sync exposing
 
 {-| Sole Root↔Table adapter: drive/view table TEA, apply nested results, setAuto.
 
-`*Config` stay public so HostOut/GuestOut/Route can cross the Table Config seam
-without Sync wrapping Out modules.
+`*Config` stay public so HostLink/GuestLink/Route can cross the Table Config seam
+without TableDriver wrapping Out modules.
 
 -}
 
 import Anim.Engine.Transition as Transition
+import App.Env exposing (Env)
+import App.Screen as Screen exposing (Root)
 import Domain.Match as Match
-import Env exposing (Env)
 import Html exposing (Html)
 import Local.Fx as Fx
 import Local.Settings as Settings exposing (Speed)
@@ -36,13 +37,6 @@ import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Page.Table.Shared as Shared
 import Ports
-import Screen
-
-
-type alias Root =
-    { env : Env
-    , screen : Screen.Screen
-    }
 
 
 localConfig : Root -> LocalTable.Config

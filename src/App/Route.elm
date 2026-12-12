@@ -1,4 +1,4 @@
-module Page.Route exposing
+module App.Route exposing
     ( Msgs
     , handleLobby
     , handleOver
@@ -10,27 +10,20 @@ module Page.Route exposing
 {-| Screen transition handlers extracted from Main.
 -}
 
-import Env exposing (Env)
+import App.GuestLink as GuestLink
+import App.HostLink as HostLink
+import App.Screen as Screen exposing (Root)
+import App.TableDriver as TableDriver
 import Json.Decode as Decode
 import Local.Settings as Settings
 import Online.Connection as Conn exposing (Role(..))
-import Online.GuestOut as GuestOut
-import Online.HostOut as HostOut
 import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup
-import Page.Sync as Sync
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
-import Screen
-
-
-type alias Root =
-    { env : Env
-    , screen : Screen.Screen
-    }
 
 
 type alias Msgs msg =
@@ -79,9 +72,9 @@ handleSetup msgs setupMsg model =
                     else
                         let
                             ( local1, effects ) =
-                                LocalTable.begin (Sync.localConfig model1) model1.env.seed
+                                LocalTable.begin (TableDriver.localConfig model1) model1.env.seed
                         in
-                        Sync.applyLocal model1 Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
+                        TableDriver.applyLocal model1 Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
 
                 Setup.RequestEnterLobby ->
                     let
@@ -163,7 +156,7 @@ handleLobby msgs lobbyMsg model =
                     ( { model1 | screen = Screen.setup { mode = Setup.Local, settings = model1.env.settings } }, mapped )
 
                 Lobby.StartOnlineMatch ->
-                    case HostOut.beginFromLobby (Sync.hostConfig model1) lobby1 model1.env.settings of
+                    case HostLink.beginFromLobby (TableDriver.hostConfig model1) lobby1 model1.env.settings of
                         Err status ->
                             if String.isEmpty status then
                                 ( model1, mapped )
@@ -176,7 +169,7 @@ handleLobby msgs lobbyMsg model =
                         Ok ( host0, hcmd ) ->
                             let
                                 ( m2, acmd ) =
-                                    Sync.applyHost model1 Nothing host0 hcmd msgs.host
+                                    TableDriver.applyHost model1 Nothing host0 hcmd msgs.host
                             in
                             ( m2, Cmd.batch [ mapped, acmd ] )
 
@@ -219,11 +212,11 @@ handleOver msgs overMsg model =
                         Over.Local _ ->
                             let
                                 ( local1, effects ) =
-                                    LocalTable.begin (Sync.localConfig model1) model1.env.seed
+                                    LocalTable.begin (TableDriver.localConfig model1) model1.env.seed
                             in
                             case Screen.rematchLocal local1 model1.screen of
                                 Just screen ->
-                                    Sync.applyLocal { model1 | screen = screen } Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
+                                    TableDriver.applyLocal { model1 | screen = screen } Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
 
                                 Nothing ->
                                     ( model1, mapped )
@@ -234,14 +227,14 @@ handleOver msgs overMsg model =
                                     Over.hydrateHost hostResult
 
                                 ( host1, hcmd ) =
-                                    HostOut.rematch (Sync.hostConfig model1) model1.env.settings model1.env.seed host0
+                                    HostLink.rematch (TableDriver.hostConfig model1) model1.env.settings model1.env.seed host0
                             in
                             case Screen.rematchHost host1 model1.screen of
                                 Just screen ->
-                                    Sync.applyHost { model1 | screen = screen } (Just host0) host1 hcmd msgs.host
+                                    TableDriver.applyHost { model1 | screen = screen } (Just host0) host1 hcmd msgs.host
 
                                 Nothing ->
-                                    Sync.applyHost model1 (Just host0) host1 hcmd msgs.host
+                                    TableDriver.applyHost model1 (Just host0) host1 hcmd msgs.host
 
                         Over.Guest _ ->
                             ( model1, mapped )
@@ -255,14 +248,14 @@ handlePeer msgs value model =
                 if isOnlineGuest model then
                     case Screen.lobby model.screen of
                         Just lobby ->
-                            applyGuestOut msgs
+                            applyGuestLink msgs
                                 model
-                                (GuestOut.handlePeer (Sync.guestConfig model)
+                                (GuestLink.handlePeer (TableDriver.guestConfig model)
                                     model.env.settings
                                     model.env.seed
                                     msgs.hostGoneCheck
                                     value
-                                    (GuestTable.withSession (GuestOut.sessionFromLobby lobby) GuestTable.emptyModel)
+                                    (GuestTable.withSession (GuestLink.sessionFromLobby lobby) GuestTable.emptyModel)
                                 )
 
                         Nothing ->
@@ -277,9 +270,9 @@ handlePeer msgs value model =
     else if Screen.isHostPlay model.screen then
         case Screen.host model.screen of
             Just host0 ->
-                case HostOut.handlePeer (Sync.hostConfig model) model.env.settings value host0 of
-                    HostOut.Stay host1 cmd ->
-                        Sync.applyHost model (Just host0) host1 cmd msgs.host
+                case HostLink.handlePeer (TableDriver.hostConfig model) model.env.settings value host0 of
+                    HostLink.Stay host1 cmd ->
+                        TableDriver.applyHost model (Just host0) host1 cmd msgs.host
 
             Nothing ->
                 ( model, Cmd.none )
@@ -287,9 +280,9 @@ handlePeer msgs value model =
     else if Screen.isGuestPlay model.screen then
         case Screen.guest model.screen of
             Just guest0 ->
-                applyGuestOut msgs
+                applyGuestLink msgs
                     model
-                    (GuestOut.handlePeer (Sync.guestConfig model)
+                    (GuestLink.handlePeer (TableDriver.guestConfig model)
                         model.env.settings
                         model.env.seed
                         msgs.hostGoneCheck
@@ -307,9 +300,9 @@ handlePeer msgs value model =
                     guest0 =
                         Over.hydrateGuest guestResult
                 in
-                applyGuestOut msgs
+                applyGuestLink msgs
                     model
-                    (GuestOut.handlePeer (Sync.guestConfig model)
+                    (GuestLink.handlePeer (TableDriver.guestConfig model)
                         model.env.settings
                         model.env.seed
                         msgs.hostGoneCheck
@@ -356,7 +349,7 @@ leaveOnline model msgs =
         leaveCmd =
             case Conn.role connection of
                 Just Host ->
-                    Cmd.map msgs.host (HostOut.leaveCmds connection)
+                    Cmd.map msgs.host (HostLink.leaveCmds connection)
 
                 Just Guest ->
                     Ports.peerCmd Conn.encodeLeave
@@ -379,10 +372,10 @@ leaveOnline model msgs =
     ( { model | screen = nextScreen }, leaveCmd )
 
 
-applyGuestOut : Msgs msg -> Root -> GuestOut.Out msg -> ( Root, Cmd msg )
-applyGuestOut msgs model out =
+applyGuestLink : Msgs msg -> Root -> GuestLink.Out msg -> ( Root, Cmd msg )
+applyGuestLink msgs model out =
     case out of
-        GuestOut.Stay guest1 gcmd extra ->
+        GuestLink.Stay guest1 gcmd extra ->
             let
                 prevGuest =
                     case Screen.guest model.screen of
@@ -398,11 +391,11 @@ applyGuestOut msgs model out =
                                     Nothing
 
                 ( m2, cmd ) =
-                    Sync.applyGuest model prevGuest guest1 gcmd msgs.guest
+                    TableDriver.applyGuest model prevGuest guest1 gcmd msgs.guest
             in
             ( m2, Cmd.batch [ cmd, extra ] )
 
-        GuestOut.ToLobby lobby ->
+        GuestLink.ToLobby lobby ->
             case Screen.enterLobby lobby model.screen of
                 Just screen ->
                     ( { model | screen = screen }, Cmd.none )

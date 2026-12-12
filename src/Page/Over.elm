@@ -51,7 +51,7 @@ type alias LocalResult =
     }
 
 
-{-| Fields HostOut.rematch needs besides Result.match (seat names / presence plans).
+{-| Fields HostLink.rematch needs besides Result.match (seat names / presence plans).
 -}
 type alias RematchSeed =
     { session : OnlineSession.Model
@@ -119,7 +119,7 @@ fromGuest guest =
         }
 
 
-{-| Rebuild a Host Table stub from Result + RematchSeed for HostOut.rematch / leave.
+{-| Rebuild a Host Table stub from Result + RematchSeed for HostLink.rematch / leave.
 -}
 hydrateHost : HostResult -> HostTable.Model
 hydrateHost result =
@@ -141,7 +141,7 @@ hydrateHost result =
     }
 
 
-{-| Rebuild a Guest Table model from Result so Over can run GuestOut peer I/O.
+{-| Rebuild a Guest Table model from Result so Over can run GuestLink peer I/O.
 -}
 hydrateGuest : GuestResult -> GuestTable.Model
 hydrateGuest result =

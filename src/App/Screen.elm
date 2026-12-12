@@ -1,7 +1,8 @@
-module Screen exposing
+module App.Screen exposing
     ( Event(..)
     , LobbyModel
     , OverModel
+    , Root
     , Screen
     , TableModel
     , TablePlay(..)
@@ -44,6 +45,7 @@ module Screen exposing
 Setup ⇄ Lobby → Table → Over → Setup (quit paths from Table/Over).
 -}
 
+import App.Env exposing (Env)
 import Domain.Match as Match
 import Online.Protocol exposing (Snapshot)
 import Page.Lobby as Lobby
@@ -75,6 +77,12 @@ type alias TableModel =
 
 type alias OverModel =
     Over.Model
+
+
+type alias Root =
+    { env : Env
+    , screen : Screen
+    }
 
 
 type Screen

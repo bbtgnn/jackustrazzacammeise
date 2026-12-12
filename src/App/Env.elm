@@ -1,4 +1,4 @@
-module Env exposing (Env, init)
+module App.Env exposing (Env, init)
 
 {-| Cross-screen environment: settings, seed, motion prefs.
 -}

@@ -1,4 +1,4 @@
-module Online.GuestOut exposing
+module App.GuestLink exposing
     ( Out(..)
     , checkHostGone
     , handlePeer

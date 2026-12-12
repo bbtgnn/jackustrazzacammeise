@@ -1,9 +1,9 @@
 module MainSmoke exposing (tests)
 
+import App.Screen as Screen
 import Expect
 import Main
 import Page.Setup as Setup
-import Screen
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
