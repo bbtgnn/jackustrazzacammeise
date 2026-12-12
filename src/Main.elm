@@ -10,7 +10,7 @@ import App.Route as Route
 import App.Screen as Screen
 import App.TableDriver as TableDriver
 import Browser
-import Html exposing (Html, text)
+import Html exposing (Html)
 import Json.Decode as Decode
 import Page.Lobby as Lobby
 import Page.Over as Over
@@ -99,7 +99,7 @@ update msg model =
             Route.handleLobby msgs lobbyMsg model
 
         LocalMsg localMsg ->
-            -- Screen.local also reads Over payloads; only drive Table TEA on Table.
+            -- drive* only runs AtTable; Over projections are not table TEA.
             TableDriver.driveLocal model localMsg LocalMsg
 
         HostMsg hostMsg ->
@@ -150,90 +150,51 @@ subscriptions model =
     Sub.batch
         [ Ports.peerSub PeerMsg
         , Ports.settingsLoaded SettingsLoaded
-        , case Screen.lobby model.screen of
-            Just lobby ->
+        , case Screen.query model.screen of
+            Screen.AtLobby lobby ->
                 Sub.map LobbyMsg (Lobby.subscriptions lobby)
 
-            Nothing ->
+            Screen.AtTable (Screen.Local localModel) ->
+                Sub.map LocalMsg (LocalTable.subscriptions localModel)
+
+            Screen.AtTable (Screen.Host hostModel) ->
+                Sub.batch
+                    [ Sub.map HostMsg (HostTable.subscriptions hostModel)
+                    , Time.every 1000 HostHeartbeat
+                    ]
+
+            Screen.AtTable (Screen.Guest guestModel) ->
+                Sub.map GuestMsg (GuestTable.subscriptions guestModel)
+
+            _ ->
                 Sub.none
-        , if Screen.isTable model.screen then
-            case Screen.local model.screen of
-                Just localModel ->
-                    Sub.map LocalMsg (LocalTable.subscriptions localModel)
-
-                Nothing ->
-                    case Screen.host model.screen of
-                        Just hostModel ->
-                            Sub.map HostMsg (HostTable.subscriptions hostModel)
-
-                        Nothing ->
-                            case Screen.guest model.screen of
-                                Just guestModel ->
-                                    Sub.map GuestMsg (GuestTable.subscriptions guestModel)
-
-                                Nothing ->
-                                    Sub.none
-
-          else
-            Sub.none
-        , if Screen.isHostPlay model.screen then
-            Time.every 1000 HostHeartbeat
-
-          else
-            Sub.none
         ]
 
 
 view : Model -> Html Msg
 view model =
-    if Screen.isSetup model.screen then
-        case Screen.setupModel model.screen of
-            Just setup0 ->
-                Setup.view SetupMsg setup0
+    case Screen.query model.screen of
+        Screen.AtSetup setup0 ->
+            Setup.view SetupMsg setup0
 
-            Nothing ->
-                text ""
+        Screen.AtLobby lobby ->
+            Lobby.view LobbyMsg lobby
 
-    else if Screen.isLobby model.screen then
-        case Screen.lobby model.screen of
-            Just lobby ->
-                Lobby.view LobbyMsg lobby
+        Screen.AtTable (Screen.Guest guestModel) ->
+            TableDriver.viewGuest model GuestMsg SetAuto LeaveTable GuestRequestPause MotionMsg guestModel
 
-            Nothing ->
-                text ""
+        Screen.AtTable (Screen.Local localModel) ->
+            TableDriver.viewLocal model LocalMsg SetSpeed SetAuto QuitToSetup MotionMsg localModel
 
-    else if Screen.isTable model.screen then
-        case Screen.guest model.screen of
-            Just guestModel ->
-                TableDriver.viewGuest model GuestMsg SetAuto LeaveTable GuestRequestPause MotionMsg guestModel
+        Screen.AtTable (Screen.Host hostModel) ->
+            TableDriver.viewHost model HostMsg SetSpeed SetAuto LeaveTable MotionMsg hostModel
 
-            Nothing ->
-                case Screen.local model.screen of
-                    Just localModel ->
-                        TableDriver.viewLocal model LocalMsg SetSpeed SetAuto QuitToSetup MotionMsg localModel
-
-                    Nothing ->
-                        case Screen.host model.screen of
-                            Just hostModel ->
-                                TableDriver.viewHost model HostMsg SetSpeed SetAuto LeaveTable MotionMsg hostModel
-
-                            Nothing ->
-                                text ""
-
-    else if Screen.isOver model.screen then
-        case Screen.over model.screen of
-            Just overModel ->
-                Over.view
-                    { toMsg = OverMsg
-                    , motionMsg = MotionMsg
-                    , motion = model.env.motion
-                    , reducedMotion = model.env.reducedMotion
-                    , settingsTk = model.env.settings.tk
-                    }
-                    overModel
-
-            Nothing ->
-                text ""
-
-    else
-        text ""
+        Screen.AtOver overModel ->
+            Over.view
+                { toMsg = OverMsg
+                , motionMsg = MotionMsg
+                , motion = model.env.motion
+                , reducedMotion = model.env.reducedMotion
+                , settingsTk = model.env.settings.tk
+                }
+                overModel

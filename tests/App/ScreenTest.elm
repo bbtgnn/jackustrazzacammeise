@@ -1,10 +1,10 @@
 module App.ScreenTest exposing (tests)
 
 {-| Screen FSM: Setup ⇄ Lobby → Table → Over → Setup.
-Extends former App FSM tests with Lobby + Setup payload.
+Tests the query / step / withTable external seam.
 -}
 
-import App.Screen as Screen exposing (Event(..), TablePlay(..))
+import App.Screen as Screen exposing (Event(..), Query(..), TablePlay(..))
 import Domain.Match as Match
 import Expect
 import Online.Protocol exposing (Snapshot)
@@ -104,6 +104,36 @@ tableLocal =
     Local sampleLocal
 
 
+atSetup : Screen.Screen -> Bool
+atSetup screen =
+    case Screen.query screen of
+        AtSetup _ ->
+            True
+
+        _ ->
+            False
+
+
+atTable : Screen.Screen -> Bool
+atTable screen =
+    case Screen.query screen of
+        AtTable _ ->
+            True
+
+        _ ->
+            False
+
+
+atOver : Screen.Screen -> Bool
+atOver screen =
+    case Screen.query screen of
+        AtOver _ ->
+            True
+
+        _ ->
+            False
+
+
 tests : Test
 tests =
     describe "Screen FSM (Setup⇄Lobby→Table→Over→Setup)"
@@ -114,8 +144,7 @@ tests =
                         Screen.setup sampleSetup
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Screen.isSetup screen)
-                    , \_ -> Expect.equal (Just sampleSetup) (Screen.setupModel screen)
+                    [ \_ -> Expect.equal (AtSetup sampleSetup) (Screen.query screen)
                     , \_ -> Expect.equal Nothing (Screen.match screen)
                     , \_ -> Expect.equal Nothing (Screen.snapshot screen)
                     ]
@@ -124,12 +153,7 @@ tests =
             \_ ->
                 case Screen.step (EnterLobby sampleLobby) (Screen.setup sampleSetup) of
                     Just screen ->
-                        Expect.all
-                            [ \_ -> Expect.equal True (Screen.isLobby screen)
-                            , \_ -> Expect.equal (Just sampleLobby) (Screen.lobby screen)
-                            , \_ -> Expect.equal Nothing (Screen.setupModel screen)
-                            ]
-                            ()
+                        Expect.equal (AtLobby sampleLobby) (Screen.query screen)
 
                     Nothing ->
                         Expect.fail "Setup → Lobby should succeed"
@@ -138,14 +162,10 @@ tests =
                 case
                     Screen.setup sampleSetup
                         |> Screen.step (EnterLobby sampleLobby)
-                        |> Maybe.andThen (Screen.quit sampleSetup)
+                        |> Maybe.andThen (Screen.step (QuitTo sampleSetup))
                 of
                     Just screen ->
-                        Expect.all
-                            [ \_ -> Expect.equal True (Screen.isSetup screen)
-                            , \_ -> Expect.equal (Just sampleSetup) (Screen.setupModel screen)
-                            ]
-                            ()
+                        Expect.equal (AtSetup sampleSetup) (Screen.query screen)
 
                     Nothing ->
                         Expect.fail "Lobby → Setup should succeed"
@@ -154,7 +174,7 @@ tests =
                 case Screen.step (EnterTable tableLocal) (Screen.setup sampleSetup) of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isTable screen)
+                            [ \_ -> Expect.equal True (atTable screen)
                             , \_ -> Expect.equal (Just sampleMatch) (Screen.match screen)
                             , \_ -> Expect.equal Nothing (Screen.snapshot screen)
                             ]
@@ -167,11 +187,11 @@ tests =
                 case
                     Screen.setup sampleSetup
                         |> Screen.step (EnterLobby sampleLobby)
-                        |> Maybe.andThen (Screen.enterHost sampleHost)
+                        |> Maybe.andThen (Screen.step (EnterTable (Host sampleHost)))
                 of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isTable screen)
+                            [ \_ -> Expect.equal True (atTable screen)
                             , \_ -> Expect.equal (Just sampleMatch) (Screen.match screen)
                             ]
                             ()
@@ -183,15 +203,11 @@ tests =
                 case
                     Screen.setup sampleSetup
                         |> Screen.step (EnterLobby sampleLobby)
-                        |> Maybe.andThen (Screen.enterHost sampleHost)
-                        |> Maybe.andThen (Screen.enterLobby sampleLobby)
+                        |> Maybe.andThen (Screen.step (EnterTable (Host sampleHost)))
+                        |> Maybe.andThen (Screen.step (EnterLobby sampleLobby))
                 of
                     Just screen ->
-                        Expect.all
-                            [ \_ -> Expect.equal True (Screen.isLobby screen)
-                            , \_ -> Expect.equal (Just sampleLobby) (Screen.lobby screen)
-                            ]
-                            ()
+                        Expect.equal (AtLobby sampleLobby) (Screen.query screen)
 
                     Nothing ->
                         Expect.fail "Table → Lobby should succeed"
@@ -199,25 +215,21 @@ tests =
             \_ ->
                 case
                     Screen.setup sampleSetup
-                        |> Screen.enterGuest sampleGuest
+                        |> Screen.step (EnterTable (Guest sampleGuest))
                         |> Maybe.andThen (Screen.step Finish)
-                        |> Maybe.andThen (Screen.enterLobby sampleLobby)
+                        |> Maybe.andThen (Screen.step (EnterLobby sampleLobby))
                 of
                     Just screen ->
-                        Expect.all
-                            [ \_ -> Expect.equal True (Screen.isLobby screen)
-                            , \_ -> Expect.equal (Just sampleLobby) (Screen.lobby screen)
-                            ]
-                            ()
+                        Expect.equal (AtLobby sampleLobby) (Screen.query screen)
 
                     Nothing ->
                         Expect.fail "Over → Lobby should succeed"
         , test "legal Setup → Table Guest keeps Snapshot present" <|
             \_ ->
-                case Screen.enterGuest sampleGuest (Screen.setup sampleSetup) of
+                case Screen.step (EnterTable (Guest sampleGuest)) (Screen.setup sampleSetup) of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isTable screen)
+                            [ \_ -> Expect.equal True (atTable screen)
                             , \_ -> Expect.equal (Just sampleSnap) (Screen.snapshot screen)
                             , \_ -> Expect.equal Nothing (Screen.match screen)
                             ]
@@ -232,14 +244,13 @@ tests =
                         Screen.setup sampleSetup
                             |> Screen.step (EnterTable tableLocal)
                             |> Maybe.andThen (Screen.step Finish)
-                            |> Maybe.andThen (Screen.quit sampleSetup)
+                            |> Maybe.andThen (Screen.step (QuitTo sampleSetup))
                 in
                 case path of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isSetup screen)
+                            [ \_ -> Expect.equal (AtSetup sampleSetup) (Screen.query screen)
                             , \_ -> Expect.equal Nothing (Screen.match screen)
-                            , \_ -> Expect.equal (Just sampleSetup) (Screen.setupModel screen)
                             ]
                             ()
 
@@ -249,11 +260,11 @@ tests =
             \_ ->
                 case
                     Screen.setup sampleSetup
-                        |> Screen.enterHost sampleHost
-                        |> Maybe.andThen (Screen.quit sampleSetup)
+                        |> Screen.step (EnterTable (Host sampleHost))
+                        |> Maybe.andThen (Screen.step (QuitTo sampleSetup))
                 of
                     Just screen ->
-                        Expect.equal True (Screen.isSetup screen)
+                        Expect.equal True (atSetup screen)
 
                     Nothing ->
                         Expect.fail "quit from Table should succeed"
@@ -269,14 +280,14 @@ tests =
 
                     path =
                         Screen.setup sampleSetup
-                            |> Screen.enterHost sampleHost
+                            |> Screen.step (EnterTable (Host sampleHost))
                             |> Maybe.andThen (Screen.step Finish)
-                            |> Maybe.andThen (Screen.rematchHost (HostTable.withMatch rematch))
+                            |> Maybe.andThen (Screen.step (Rematch (Host (HostTable.withMatch rematch))))
                 in
                 case path of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isTable screen)
+                            [ \_ -> Expect.equal True (atTable screen)
                             , \_ -> Expect.equal (Just rematch) (Screen.match screen)
                             ]
                             ()
@@ -299,9 +310,15 @@ tests =
                 of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isOver screen)
+                            [ \_ -> Expect.equal True (atOver screen)
                             , \_ -> Expect.equal (Just ended) (Screen.match screen)
-                            , \_ -> Expect.equal Nothing (Screen.local screen)
+                            , \_ ->
+                                case Screen.query screen of
+                                    AtTable _ ->
+                                        Expect.fail "should not stay at Table"
+
+                                    _ ->
+                                        Expect.pass
                             ]
                             ()
 
@@ -323,9 +340,8 @@ tests =
                 of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isTable screen)
+                            [ \_ -> Expect.equal (AtTable (Local bumpedLocal)) (Screen.query screen)
                             , \_ -> Expect.equal (Just bumped) (Screen.match screen)
-                            , \_ -> Expect.equal (Just bumpedLocal) (Screen.local screen)
                             ]
                             ()
 
@@ -339,13 +355,13 @@ tests =
                 in
                 case
                     Screen.setup sampleSetup
-                        |> Screen.enterGuest sampleGuest
+                        |> Screen.step (EnterTable (Guest sampleGuest))
                         |> Maybe.andThen (Screen.step Finish)
                         |> Maybe.andThen (Screen.step (UpdateOver (Over.fromGuest (GuestTable.withSnapshot overSnap))))
                 of
                     Just screen ->
                         Expect.all
-                            [ \_ -> Expect.equal True (Screen.isOver screen)
+                            [ \_ -> Expect.equal True (atOver screen)
                             , \_ -> Expect.equal (Just overSnap) (Screen.snapshot screen)
                             ]
                             ()
@@ -357,10 +373,10 @@ tests =
                 Expect.equal Nothing (Screen.step Finish (Screen.setup sampleSetup))
         , test "illegal Setup → QuitTo is rejected" <|
             \_ ->
-                Expect.equal Nothing (Screen.quit sampleSetup (Screen.setup sampleSetup))
+                Expect.equal Nothing (Screen.step (QuitTo sampleSetup) (Screen.setup sampleSetup))
         , test "illegal Setup → Rematch is rejected" <|
             \_ ->
-                Expect.equal Nothing (Screen.rematchLocal sampleLocal (Screen.setup sampleSetup))
+                Expect.equal Nothing (Screen.step (Rematch (Local sampleLocal)) (Screen.setup sampleSetup))
         , test "illegal Table → EnterTable is rejected" <|
             \_ ->
                 case Screen.step (EnterTable tableLocal) (Screen.setup sampleSetup) of
@@ -373,7 +389,7 @@ tests =
             \_ ->
                 case Screen.step (EnterTable tableLocal) (Screen.setup sampleSetup) of
                     Just table ->
-                        Expect.equal Nothing (Screen.rematchLocal sampleLocal table)
+                        Expect.equal Nothing (Screen.step (Rematch (Local sampleLocal)) table)
 
                     Nothing ->
                         Expect.fail "enter table should work"
@@ -397,85 +413,82 @@ tests =
 
                     Nothing ->
                         Expect.fail "enter lobby should work"
-        , describe "syncMatch"
+        , describe "withTable Match sync"
             [ test "updates Match at Table while play continues" <|
                 \_ ->
                     let
                         bumped =
                             { sampleMatch | next = 1 }
 
-                        table =
+                        bumpedLocal =
+                            LocalTable.withMatch bumped
+
+                        screen =
                             Screen.setup sampleSetup
                                 |> Screen.step (EnterTable tableLocal)
+                                |> Maybe.map (Screen.withTable (Local bumpedLocal))
                     in
-                    case Maybe.andThen (Screen.syncMatch bumped) table of
-                        Just screen ->
+                    case screen of
+                        Just s ->
                             Expect.all
-                                [ \_ -> Expect.equal True (Screen.isTable screen)
-                                , \_ -> Expect.equal (Just bumped) (Screen.match screen)
+                                [ \_ -> Expect.equal True (atTable s)
+                                , \_ -> Expect.equal (Just bumped) (Screen.match s)
                                 ]
                                 ()
 
                         Nothing ->
-                            Expect.fail "syncMatch should update in-progress Table"
-            , test "FinishWith when Match ends at Table" <|
+                            Expect.fail "withTable should update in-progress Table"
+            , test "moves Host Table to Over when Match ends" <|
                 \_ ->
                     let
                         ended =
                             { sampleMatch | over = True }
 
-                        table =
+                        endedHost =
+                            HostTable.withMatch ended
+
+                        screen =
                             Screen.setup sampleSetup
-                                |> Screen.enterHost sampleHost
+                                |> Screen.step (EnterTable (Host sampleHost))
+                                |> Maybe.map (Screen.withTable (Host endedHost))
                     in
-                    case Maybe.andThen (Screen.syncMatch ended) table of
-                        Just screen ->
+                    case screen of
+                        Just s ->
                             Expect.all
-                                [ \_ -> Expect.equal True (Screen.isOver screen)
-                                , \_ -> Expect.equal (Just ended) (Screen.match screen)
+                                [ \_ -> Expect.equal True (atOver s)
+                                , \_ -> Expect.equal (Just ended) (Screen.match s)
                                 ]
                                 ()
 
                         Nothing ->
-                            Expect.fail "syncMatch should move Host Table to Over"
-            , test "ignores Guest Table" <|
-                \_ ->
-                    let
-                        table =
-                            Screen.setup sampleSetup
-                                |> Screen.enterGuest sampleGuest
-                    in
-                    Expect.equal Nothing (Maybe.andThen (Screen.syncMatch sampleMatch) table)
+                            Expect.fail "withTable should move Host Table to Over"
             ]
-        , describe "syncGuest"
+        , describe "withTable Guest"
             [ test "enters Table from Setup when snapshot is in play" <|
                 \_ ->
-                    case Screen.syncGuest sampleGuest (Screen.setup sampleSetup) of
-                        Just screen ->
-                            Expect.all
-                                [ \_ -> Expect.equal True (Screen.isTable screen)
-                                , \_ -> Expect.equal (Just sampleSnap) (Screen.snapshot screen)
-                                ]
-                                ()
-
-                        Nothing ->
-                            Expect.fail "syncGuest should enter Guest Table from Setup"
+                    let
+                        screen =
+                            Screen.withTable (Guest sampleGuest) (Screen.setup sampleSetup)
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal True (atTable screen)
+                        , \_ -> Expect.equal (Just sampleSnap) (Screen.snapshot screen)
+                        ]
+                        ()
             , test "enters Over from Setup when snapshot is already finished" <|
                 \_ ->
                     let
                         overSnap =
                             { sampleSnap | ov = True }
-                    in
-                    case Screen.syncGuest (GuestTable.withSnapshot overSnap) (Screen.setup sampleSetup) of
-                        Just screen ->
-                            Expect.all
-                                [ \_ -> Expect.equal True (Screen.isOver screen)
-                                , \_ -> Expect.equal (Just overSnap) (Screen.snapshot screen)
-                                ]
-                                ()
 
-                        Nothing ->
-                            Expect.fail "syncGuest should skip to Over for finished snapshot"
+                        screen =
+                            Screen.withTable (Guest (GuestTable.withSnapshot overSnap)) (Screen.setup sampleSetup)
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal True (atOver screen)
+                        , \_ -> Expect.equal (Just overSnap) (Screen.snapshot screen)
+                        ]
+                        ()
             , test "rematches Over to Table when snapshot clears game-over" <|
                 \_ ->
                     let
@@ -487,19 +500,19 @@ tests =
 
                         over =
                             Screen.setup sampleSetup
-                                |> Screen.enterGuest (GuestTable.withSnapshot overSnap)
+                                |> Screen.step (EnterTable (Guest (GuestTable.withSnapshot overSnap)))
                                 |> Maybe.andThen (Screen.step Finish)
                     in
-                    case Maybe.andThen (Screen.syncGuest (GuestTable.withSnapshot inPlay)) over of
+                    case Maybe.map (Screen.withTable (Guest (GuestTable.withSnapshot inPlay))) over of
                         Just screen ->
                             Expect.all
-                                [ \_ -> Expect.equal True (Screen.isTable screen)
+                                [ \_ -> Expect.equal True (atTable screen)
                                 , \_ -> Expect.equal (Just inPlay) (Screen.snapshot screen)
                                 ]
                                 ()
 
                         Nothing ->
-                            Expect.fail "syncGuest should rematch Guest Over to Table"
+                            Expect.fail "withTable should rematch Guest Over to Table"
             , test "updates Snapshot at Over while game-over persists" <|
                 \_ ->
                     let
@@ -511,18 +524,18 @@ tests =
 
                         over =
                             Screen.setup sampleSetup
-                                |> Screen.enterGuest (GuestTable.withSnapshot overSnap)
+                                |> Screen.step (EnterTable (Guest (GuestTable.withSnapshot overSnap)))
                                 |> Maybe.andThen (Screen.step Finish)
                     in
-                    case Maybe.andThen (Screen.syncGuest (GuestTable.withSnapshot newer)) over of
+                    case Maybe.map (Screen.withTable (Guest (GuestTable.withSnapshot newer))) over of
                         Just screen ->
                             Expect.all
-                                [ \_ -> Expect.equal True (Screen.isOver screen)
+                                [ \_ -> Expect.equal True (atOver screen)
                                 , \_ -> Expect.equal (Just newer) (Screen.snapshot screen)
                                 ]
                                 ()
 
                         Nothing ->
-                            Expect.fail "syncGuest should refresh Guest Over snapshot"
+                            Expect.fail "withTable should refresh Guest Over snapshot"
             ]
         ]

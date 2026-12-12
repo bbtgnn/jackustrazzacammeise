@@ -63,70 +63,58 @@ guestConfig model =
 
 seatIsAuto : Root -> Int -> Bool
 seatIsAuto model i =
-    case Screen.host model.screen of
-        Just h ->
+    case Screen.query model.screen of
+        Screen.AtTable (Screen.Host h) ->
             h.host.bindings
                 |> List.drop i
                 |> List.head
                 |> Maybe.map .auto
                 |> Maybe.withDefault False
 
-        Nothing ->
+        _ ->
             model.env.settings.auto
 
 
 driveLocal : Root -> LocalTable.Msg -> (LocalTable.Msg -> msg) -> ( Root, Cmd msg )
 driveLocal model localMsg toMsg =
-    if not (Screen.isTable model.screen) then
-        ( model, Cmd.none )
+    case Screen.query model.screen of
+        Screen.AtTable (Screen.Local local0) ->
+            let
+                ( local1, cmd ) =
+                    LocalTable.update localMsg (localConfig model) local0
+            in
+            applyLocal model (Just local0) local1 cmd toMsg
 
-    else
-        case Screen.local model.screen of
-            Just local0 ->
-                let
-                    ( local1, cmd ) =
-                        LocalTable.update localMsg (localConfig model) local0
-                in
-                applyLocal model (Just local0) local1 cmd toMsg
-
-            Nothing ->
-                ( model, Cmd.none )
+        _ ->
+            ( model, Cmd.none )
 
 
 driveHost : Root -> HostTable.Msg -> (HostTable.Msg -> msg) -> ( Root, Cmd msg )
 driveHost model hostMsg toMsg =
-    if not (Screen.isTable model.screen) then
-        ( model, Cmd.none )
+    case Screen.query model.screen of
+        Screen.AtTable (Screen.Host host0) ->
+            let
+                ( host1, cmd ) =
+                    HostTable.update hostMsg (hostConfig model) host0
+            in
+            applyHost model (Just host0) host1 cmd toMsg
 
-    else
-        case Screen.host model.screen of
-            Just host0 ->
-                let
-                    ( host1, cmd ) =
-                        HostTable.update hostMsg (hostConfig model) host0
-                in
-                applyHost model (Just host0) host1 cmd toMsg
-
-            Nothing ->
-                ( model, Cmd.none )
+        _ ->
+            ( model, Cmd.none )
 
 
 driveGuest : Root -> GuestTable.Msg -> (GuestTable.Msg -> msg) -> ( Root, Cmd msg )
 driveGuest model guestMsg toMsg =
-    if not (Screen.isTable model.screen) then
-        ( model, Cmd.none )
+    case Screen.query model.screen of
+        Screen.AtTable (Screen.Guest guest0) ->
+            let
+                ( guest1, cmd ) =
+                    GuestTable.update guestMsg (guestConfig model) guest0
+            in
+            applyGuest model (Just guest0) guest1 cmd toMsg
 
-    else
-        case Screen.guest model.screen of
-            Just guest0 ->
-                let
-                    ( guest1, cmd ) =
-                        GuestTable.update guestMsg (guestConfig model) guest0
-                in
-                applyGuest model (Just guest0) guest1 cmd toMsg
-
-            Nothing ->
-                ( model, Cmd.none )
+        _ ->
+            ( model, Cmd.none )
 
 
 applyLocal : Root -> Maybe LocalTable.Model -> LocalTable.Model -> Cmd LocalTable.Msg -> (LocalTable.Msg -> msg) -> ( Root, Cmd msg )
@@ -140,18 +128,9 @@ applyLocal model prev local1 cmd toMsg =
                 local1.pacing.fxOverlay
                 local1.pacing.menuOpen
                 (Match.isOver local1.pacing.match)
-
-        putScreen scr =
-            case prev of
-                Nothing ->
-                    Screen.enterLocal local1 scr |> Maybe.withDefault scr
-
-                Just _ ->
-                    Screen.syncLocal local1 scr
-                        |> Maybe.withDefault (Screen.putLocal local1 scr)
     in
     ( { model
-        | screen = putScreen model.screen
+        | screen = Screen.withTable (Screen.Local local1) model.screen
         , env = { env | seed = local1.seed }
       }
     , Cmd.map toMsg cmd
@@ -169,18 +148,9 @@ applyHost model prev host1 cmd toMsg =
                 host1.pacing.fxOverlay
                 host1.pacing.menuOpen
                 (Match.isOver host1.pacing.match)
-
-        putScreen scr =
-            case prev of
-                Nothing ->
-                    Screen.enterHost host1 scr |> Maybe.withDefault scr
-
-                Just _ ->
-                    Screen.syncHost host1 scr
-                        |> Maybe.withDefault (Screen.putHost host1 scr)
     in
     ( { model
-        | screen = putScreen model.screen
+        | screen = Screen.withTable (Screen.Host host1) model.screen
         , env = { env | seed = host1.seed }
       }
     , Cmd.map toMsg cmd
@@ -250,12 +220,11 @@ applyGuest model prev guest1 cmd toMsg =
 
         env =
             model.env
-
-        putScreen =
-            Screen.syncGuest guest1 model.screen
-                |> Maybe.withDefault (Screen.putGuest guest1 model.screen)
     in
-    ( { model | screen = putScreen, env = { env | motion = motion } }
+    ( { model
+        | screen = Screen.withTable (Screen.Guest guest1) model.screen
+        , env = { env | motion = motion }
+      }
     , Cmd.map toMsg cmd
     )
 
@@ -281,7 +250,7 @@ bumpMotion env prev prevMatch match overlay menuOpen over =
             prevPrompt == Nothing && Match.prompt match /= Nothing
 
         -- Edge-trigger only: re-bumping every Clock tick while Match.isOver
-        -- (Table msgs still readable via Screen.local/host on Over) restarts the
+        -- (Over still carries Match via query/match) restarts the
         -- modal animation from opacity 0 and looks like a frozen Over screen.
         justFinished =
             case prevMatch of
@@ -427,18 +396,19 @@ setAuto auto model toLocal toHost =
             Ports.settingsSave (Settings.encode model1.env.settings)
 
         guestAct =
-            if Screen.isGuestPlay model1.screen && Screen.isTable model1.screen then
-                Ports.peerCmd (OnlineGuest.encodeEmitAct (Protocol.Auto auto))
+            case Screen.query model1.screen of
+                Screen.AtTable (Screen.Guest _) ->
+                    Ports.peerCmd (OnlineGuest.encodeEmitAct (Protocol.Auto auto))
 
-            else
-                Cmd.none
+                _ ->
+                    Cmd.none
 
         withHost =
             setHostSeatAuto auto model1
     in
-    if Screen.isLocalPlay withHost.screen && Screen.isTable withHost.screen && auto then
-        case Screen.local withHost.screen of
-            Just local0 ->
+    case Screen.query withHost.screen of
+        Screen.AtTable (Screen.Local local0) ->
+            if auto then
                 let
                     ( local1, cmd ) =
                         LocalTable.update LocalTable.AutoKick (localConfig withHost) local0
@@ -448,58 +418,50 @@ setAuto auto model toLocal toHost =
                 in
                 ( m2, Cmd.batch [ save, guestAct, lcmd ] )
 
-            Nothing ->
+            else
                 ( withHost, Cmd.batch [ save, guestAct ] )
 
-    else if Screen.isHostPlay withHost.screen && Screen.isTable withHost.screen then
-        case Screen.host withHost.screen of
-            Just h0 ->
-                if auto then
-                    case HostTable.step HostTable.AutoKick (hostConfig withHost) h0 of
-                        ( _, [] ) ->
-                            let
-                                ( h1, bcmd ) =
-                                    HostTable.effectsToCmd (hostConfig withHost) h0 [ HostTable.Broadcast ]
+        Screen.AtTable (Screen.Host h0) ->
+            if auto then
+                case HostTable.step HostTable.AutoKick (hostConfig withHost) h0 of
+                    ( _, [] ) ->
+                        let
+                            ( h1, bcmd ) =
+                                HostTable.effectsToCmd (hostConfig withHost) h0 [ HostTable.Broadcast ]
 
-                                ( m2, acmd ) =
-                                    applyHost withHost (Just h0) h1 bcmd toHost
-                            in
-                            ( m2, Cmd.batch [ save, guestAct, acmd ] )
+                            ( m2, acmd ) =
+                                applyHost withHost (Just h0) h1 bcmd toHost
+                        in
+                        ( m2, Cmd.batch [ save, guestAct, acmd ] )
 
-                        ( h1, effects ) ->
-                            let
-                                ( h2, ecmd ) =
-                                    HostTable.effectsToCmd (hostConfig withHost) h1 effects
+                    ( h1, effects ) ->
+                        let
+                            ( h2, ecmd ) =
+                                HostTable.effectsToCmd (hostConfig withHost) h1 effects
 
-                                ( m2, acmd ) =
-                                    applyHost withHost (Just h0) h2 ecmd toHost
-                            in
-                            ( m2, Cmd.batch [ save, guestAct, acmd ] )
+                            ( m2, acmd ) =
+                                applyHost withHost (Just h0) h2 ecmd toHost
+                        in
+                        ( m2, Cmd.batch [ save, guestAct, acmd ] )
 
-                else
-                    let
-                        ( h1, bcmd ) =
-                            HostTable.effectsToCmd (hostConfig withHost) h0 [ HostTable.Broadcast ]
+            else
+                let
+                    ( h1, bcmd ) =
+                        HostTable.effectsToCmd (hostConfig withHost) h0 [ HostTable.Broadcast ]
 
-                        ( m2, acmd ) =
-                            applyHost withHost (Just h0) h1 bcmd toHost
-                    in
-                    ( m2, Cmd.batch [ save, guestAct, acmd ] )
+                    ( m2, acmd ) =
+                        applyHost withHost (Just h0) h1 bcmd toHost
+                in
+                ( m2, Cmd.batch [ save, guestAct, acmd ] )
 
-            Nothing ->
-                ( withHost, Cmd.batch [ save, guestAct ] )
-
-    else
-        ( withHost, Cmd.batch [ save, guestAct ] )
+        _ ->
+            ( withHost, Cmd.batch [ save, guestAct ] )
 
 
 setHostSeatAuto : Bool -> Root -> Root
 setHostSeatAuto on model =
-    case Screen.host model.screen of
-        Nothing ->
-            model
-
-        Just h ->
+    case Screen.query model.screen of
+        Screen.AtTable (Screen.Host h) ->
             let
                 me =
                     Conn.peers h.presence.connection
@@ -530,4 +492,7 @@ setHostSeatAuto on model =
                     in
                     { hs | bindings = bindings1 }
             in
-            { model | screen = Screen.putHost { h | host = host1 } model.screen }
+            { model | screen = Screen.withTable (Screen.Host { h | host = host1 }) model.screen }
+
+        _ ->
+            model

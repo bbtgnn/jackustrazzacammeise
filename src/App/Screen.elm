@@ -2,49 +2,28 @@ module App.Screen exposing
     ( Event(..)
     , LobbyModel
     , OverModel
+    , Query(..)
     , Root
     , Screen
     , TableModel
     , TablePlay(..)
     , currentGuest
-    , enterGuest
-    , enterHost
-    , enterLobby
-    , enterLocal
-    , guest
-    , host
-    , isGuestPlay
-    , isHostPlay
-    , isLobby
-    , isLocalPlay
-    , isOver
-    , isSetup
-    , isTable
-    , lobby
-    , local
     , mapLobby
     , mapOver
     , match
-    , over
     , presence
-    , putGuest
-    , putHost
-    , putLocal
-    , quit
-    , rematchHost
-    , rematchLocal
+    , query
     , setup
-    , setupModel
     , snapshot
     , step
-    , syncGuest
-    , syncHost
-    , syncLocal
-    , syncMatch
+    , withTable
     )
 
 {-| Outer screen lifecycle via phantom State tags.
 Setup ⇄ Lobby → Table → Over → Setup (quit paths from Table/Over).
+
+External seam: `query` (inspect), `step`/`Event` (transition), `withTable` (place play).
+
 -}
 
 import App.Env exposing (Env)
@@ -104,6 +83,15 @@ type Event
     | FinishWith TableModel
     | Rematch TableModel
     | QuitTo Setup.Model
+
+
+{-| Phase + payload for view/subs/handlers — one case replaces is\* + getters.
+-}
+type Query
+    = AtSetup Setup.Model
+    | AtLobby LobbyModel
+    | AtTable TablePlay
+    | AtOver OverModel
 
 
 
@@ -178,79 +166,24 @@ overFromPlay play_ =
             Over.fromGuest guestModel
 
 
-enterLobby : LobbyModel -> Screen -> Maybe Screen
-enterLobby lobby_ =
-    step (EnterLobby lobby_)
-
-
-enterLocal : LocalTable.Model -> Screen -> Maybe Screen
-enterLocal localModel =
-    step (EnterTable (Local localModel))
-
-
-enterHost : HostTable.Model -> Screen -> Maybe Screen
-enterHost hostModel =
-    step (EnterTable (Host hostModel))
-
-
-enterGuest : GuestTable.Model -> Screen -> Maybe Screen
-enterGuest guestModel =
-    step (EnterTable (Guest guestModel))
-
-
-quit : Setup.Model -> Screen -> Maybe Screen
-quit setup_ =
-    step (QuitTo setup_)
-
-
-rematchLocal : LocalTable.Model -> Screen -> Maybe Screen
-rematchLocal localModel =
-    step (Rematch (Local localModel))
-
-
-rematchHost : HostTable.Model -> Screen -> Maybe Screen
-rematchHost hostModel =
-    step (Rematch (Host hostModel))
-
-
-{-| Place Local model on Table/Over play; Table→Over when Match is finished.
+{-| Place table play: sync (Table/Over + finish/rematch), else enter, else put.
 -}
-syncLocal : LocalTable.Model -> Screen -> Maybe Screen
-syncLocal localModel screen =
-    syncPlay (Local localModel) (Match.isOver localModel.pacing.match) screen
+withTable : TablePlay -> Screen -> Screen
+withTable play_ screen =
+    case syncPlay_ play_ screen of
+        Just next ->
+            next
+
+        Nothing ->
+            case step (EnterTable play_) screen of
+                Just next ->
+                    next
+
+                Nothing ->
+                    putPlay play_ screen
 
 
-{-| Place Host model on Table/Over; Table→Over when Match is finished.
--}
-syncHost : HostTable.Model -> Screen -> Maybe Screen
-syncHost hostModel screen =
-    syncPlay (Host hostModel) (Match.isOver hostModel.pacing.match) screen
-
-
-{-| Update Local/Host Match; move Table→Over when the Match is finished.
--}
-syncMatch : Match.Match -> Screen -> Maybe Screen
-syncMatch m screen =
-    case play screen of
-        Just (Local localModel) ->
-            let
-                pacing =
-                    localModel.pacing
-            in
-            syncPlay (Local { localModel | pacing = { pacing | match = m } }) (Match.isOver m) screen
-
-        Just (Host hostModel) ->
-            let
-                pacing =
-                    hostModel.pacing
-            in
-            syncPlay (Host { hostModel | pacing = { pacing | match = m } }) (Match.isOver m) screen
-
-        _ ->
-            Nothing
-
-
-{-| Place or refresh Guest page; enter Table from Setup/Lobby; rematch Over→Table.
+{-| Place or refresh Guest; enter from Setup/Lobby; rematch Over→Table.
 -}
 syncGuest : GuestTable.Model -> Screen -> Maybe Screen
 syncGuest guestModel screen =
@@ -265,7 +198,7 @@ syncGuest guestModel screen =
     in
     case screen of
         Setup _ ->
-            enterGuest guestModel screen
+            step (EnterTable (Guest guestModel)) screen
                 |> Maybe.andThen
                     (\tableScreen ->
                         if over_ then
@@ -276,7 +209,7 @@ syncGuest guestModel screen =
                     )
 
         Lobby _ ->
-            enterGuest guestModel screen
+            step (EnterTable (Guest guestModel)) screen
                 |> Maybe.andThen
                     (\tableScreen ->
                         if over_ then
@@ -295,6 +228,19 @@ syncGuest guestModel screen =
 
             else
                 step (Rematch (Guest guestModel)) screen
+
+
+syncPlay_ : TablePlay -> Screen -> Maybe Screen
+syncPlay_ play_ screen =
+    case play_ of
+        Local localModel ->
+            syncPlay (Local localModel) (Match.isOver localModel.pacing.match) screen
+
+        Host hostModel ->
+            syncPlay (Host hostModel) (Match.isOver hostModel.pacing.match) screen
+
+        Guest guestModel ->
+            syncGuest guestModel screen
 
 
 syncPlay : TablePlay -> Bool -> Screen -> Maybe Screen
@@ -320,137 +266,36 @@ syncPlay play_ overFlag screen =
 -- QUERIES
 
 
-isSetup : Screen -> Bool
-isSetup screen =
-    case screen of
-        Setup _ ->
-            True
-
-        _ ->
-            False
-
-
-isLobby : Screen -> Bool
-isLobby screen =
-    case screen of
-        Lobby _ ->
-            True
-
-        _ ->
-            False
-
-
-isTable : Screen -> Bool
-isTable screen =
-    case screen of
-        Table _ ->
-            True
-
-        _ ->
-            False
-
-
-isOver : Screen -> Bool
-isOver screen =
-    case screen of
-        Over _ ->
-            True
-
-        _ ->
-            False
-
-
-setupModel : Screen -> Maybe Setup.Model
-setupModel screen =
+query : Screen -> Query
+query screen =
     case screen of
         Setup s ->
-            Just (untag s)
+            AtSetup (untag s)
 
-        _ ->
-            Nothing
-
-
-lobby : Screen -> Maybe LobbyModel
-lobby screen =
-    case screen of
         Lobby s ->
-            Just (untag s)
+            AtLobby (untag s)
 
-        _ ->
-            Nothing
-
-
-over : Screen -> Maybe OverModel
-over screen =
-    case screen of
-        Over s ->
-            Just (untag s)
-
-        _ ->
-            Nothing
-
-
-{-| Table play payload only — Over holds a Result projection, not Table models.
--}
-play : Screen -> Maybe TablePlay
-play screen =
-    case screen of
         Table s ->
-            Just (untag s)
+            AtTable (untag s)
 
-        _ ->
-            Nothing
+        Over s ->
+            AtOver (untag s)
 
 
 match : Screen -> Maybe Match.Match
 match screen =
-    case play screen of
-        Just (Local localModel) ->
+    case query screen of
+        AtTable (Local localModel) ->
             Just localModel.pacing.match
 
-        Just (Host hostModel) ->
+        AtTable (Host hostModel) ->
             Just hostModel.pacing.match
 
-        Just (Guest _) ->
-            Nothing
+        AtOver (Over.Local result) ->
+            Just result.match
 
-        Nothing ->
-            case over screen of
-                Just (Over.Local result) ->
-                    Just result.match
-
-                Just (Over.Host result) ->
-                    Just result.match
-
-                _ ->
-                    Nothing
-
-
-local : Screen -> Maybe LocalTable.Model
-local screen =
-    case play screen of
-        Just (Local localModel) ->
-            Just localModel
-
-        _ ->
-            Nothing
-
-
-host : Screen -> Maybe HostTable.Model
-host screen =
-    case play screen of
-        Just (Host hostModel) ->
-            Just hostModel
-
-        _ ->
-            Nothing
-
-
-guest : Screen -> Maybe GuestTable.Model
-guest screen =
-    case play screen of
-        Just (Guest guestModel) ->
-            Just guestModel
+        AtOver (Over.Host result) ->
+            Just result.match
 
         _ ->
             Nothing
@@ -458,97 +303,50 @@ guest screen =
 
 snapshot : Screen -> Maybe Snapshot
 snapshot screen =
-    case play screen of
-        Just (Guest guestModel) ->
+    case query screen of
+        AtTable (Guest guestModel) ->
             guestModel.guest.snap
 
-        Nothing ->
-            case over screen of
-                Just (Over.Guest result) ->
-                    result.snap
-
-                _ ->
-                    Nothing
+        AtOver (Over.Guest result) ->
+            result.snap
 
         _ ->
             Nothing
 
 
-isLocalPlay : Screen -> Bool
-isLocalPlay screen =
-    case play screen of
-        Just (Local _) ->
-            True
-
-        _ ->
-            False
-
-
-isHostPlay : Screen -> Bool
-isHostPlay screen =
-    case play screen of
-        Just (Host _) ->
-            True
-
-        _ ->
-            False
-
-
-isGuestPlay : Screen -> Bool
-isGuestPlay screen =
-    case play screen of
-        Just (Guest _) ->
-            True
-
-        _ ->
-            False
-
-
 presence : Screen -> Maybe Presence
 presence screen =
-    case screen of
-        Lobby s ->
-            Just (untag s).presence
+    case query screen of
+        AtLobby lobbyModel ->
+            Just lobbyModel.presence
 
-        Table s ->
-            case untag s of
-                Host hostModel ->
-                    Just hostModel.presence
+        AtTable (Host hostModel) ->
+            Just hostModel.presence
 
-                Guest guestModel ->
-                    Just guestModel.presence
+        AtTable (Guest guestModel) ->
+            Just guestModel.presence
 
-                Local _ ->
-                    Nothing
+        AtOver (Over.Host hostResult) ->
+            Just hostResult.rematch.presence
 
-        Over s ->
-            case untag s of
-                Over.Host hostResult ->
-                    Just hostResult.rematch.presence
+        AtOver (Over.Guest guestResult) ->
+            Just guestResult.presence
 
-                Over.Guest guestResult ->
-                    Just guestResult.presence
-
-                Over.Local _ ->
-                    Nothing
-
-        Setup _ ->
+        _ ->
             Nothing
 
 
 currentGuest : Screen -> Maybe GuestTable.Model
 currentGuest screen =
-    case guest screen of
-        Just guestModel ->
+    case query screen of
+        AtTable (Guest guestModel) ->
             Just guestModel
 
-        Nothing ->
-            case over screen of
-                Just (Over.Guest guestResult) ->
-                    Just (Over.hydrateGuest guestResult)
+        AtOver (Over.Guest guestResult) ->
+            Just (Over.hydrateGuest guestResult)
 
-                _ ->
-                    Nothing
+        _ ->
+            Nothing
 
 
 mapLobby : (LobbyModel -> LobbyModel) -> Screen -> Screen
@@ -569,23 +367,6 @@ mapOver f screen =
 
         _ ->
             screen
-
-
-{-| Replace entire Local page model on Table/Over; no-op otherwise.
--}
-putLocal : LocalTable.Model -> Screen -> Screen
-putLocal localModel screen =
-    putPlay (Local localModel) screen
-
-
-putHost : HostTable.Model -> Screen -> Screen
-putHost hostModel screen =
-    putPlay (Host hostModel) screen
-
-
-putGuest : GuestTable.Model -> Screen -> Screen
-putGuest guestModel screen =
-    putPlay (Guest guestModel) screen
 
 
 putPlay : TablePlay -> Screen -> Screen

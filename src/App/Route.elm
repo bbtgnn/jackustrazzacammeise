@@ -53,11 +53,8 @@ type alias Msgs msg =
 
 handleSetup : Msgs msg -> Setup.Msg -> Root -> ( Root, Cmd msg )
 handleSetup msgs setupMsg model =
-    case Screen.setupModel model.screen of
-        Nothing ->
-            ( model, Cmd.none )
-
-        Just setup0 ->
+    case Screen.query model.screen of
+        Screen.AtSetup setup0 ->
             let
                 ( setup1, intent ) =
                     Setup.update setupMsg setup0
@@ -102,7 +99,7 @@ handleSetup msgs setupMsg model =
                             in
                             { s | mode = "online" }
                     in
-                    case Screen.enterLobby lobby model1.screen of
+                    case Screen.step (Screen.EnterLobby lobby) model1.screen of
                         Just screen ->
                             let
                                 env1 =
@@ -118,14 +115,14 @@ handleSetup msgs setupMsg model =
                         Nothing ->
                             ( model1, Cmd.none )
 
+        _ ->
+            ( model, Cmd.none )
+
 
 handleLobby : Msgs msg -> Lobby.Msg -> Root -> ( Root, Cmd msg )
 handleLobby msgs lobbyMsg model =
-    case Screen.lobby model.screen of
-        Nothing ->
-            ( model, Cmd.none )
-
-        Just lobby0 ->
+    case Screen.query model.screen of
+        Screen.AtLobby lobby0 ->
             let
                 ( lobby1, cmd, intent ) =
                     Lobby.update lobbyMsg lobby0
@@ -198,14 +195,14 @@ handleLobby msgs lobbyMsg model =
                             in
                             ( m2, Cmd.batch [ mapped, acmd ] )
 
+        _ ->
+            ( model, Cmd.none )
+
 
 handleOver : Msgs msg -> Over.Msg -> Root -> ( Root, Cmd msg )
 handleOver msgs overMsg model =
-    case Screen.over model.screen of
-        Nothing ->
-            ( model, Cmd.none )
-
-        Just over0 ->
+    case Screen.query model.screen of
+        Screen.AtOver over0 ->
             let
                 ( over1, cmd, out ) =
                     Over.update overMsg over0
@@ -221,11 +218,7 @@ handleOver msgs overMsg model =
                     ( model1, mapped )
 
                 Over.QuitToSetup ->
-                    ( { model1
-                        | screen =
-                            Screen.quit { mode = Setup.Local, settings = model1.env.settings } model1.screen
-                                |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model1.env.settings })
-                      }
+                    ( { model1 | screen = quitToLocalSetup model1 }
                     , mapped
                     )
 
@@ -239,7 +232,7 @@ handleOver msgs overMsg model =
                                 ( local1, effects ) =
                                     LocalTable.begin (TableDriver.localConfig model1) model1.env.seed
                             in
-                            case Screen.rematchLocal local1 model1.screen of
+                            case Screen.step (Screen.Rematch (Screen.Local local1)) model1.screen of
                                 Just screen ->
                                     TableDriver.applyLocal { model1 | screen = screen } Nothing local1 (LocalTable.effectsToCmd effects) msgs.local
 
@@ -254,7 +247,7 @@ handleOver msgs overMsg model =
                                 ( host1, hcmd ) =
                                     HostLink.rematch (TableDriver.hostConfig model1) model1.env.settings model1.env.seed host0
                             in
-                            case Screen.rematchHost host1 model1.screen of
+                            case Screen.step (Screen.Rematch (Screen.Host host1)) model1.screen of
                                 Just screen ->
                                     TableDriver.applyHost { model1 | screen = screen } (Just host0) host1 hcmd msgs.host
 
@@ -264,89 +257,73 @@ handleOver msgs overMsg model =
                         Over.Guest _ ->
                             ( model1, mapped )
 
+        _ ->
+            ( model, Cmd.none )
+
 
 handlePeer : Msgs msg -> Decode.Value -> Root -> ( Root, Cmd msg )
 handlePeer msgs value model =
-    if Screen.isLobby model.screen then
-        case Decode.decodeValue (Decode.field "t" Decode.string) value of
-            Ok "st" ->
-                if isOnlineGuest model then
-                    case Screen.lobby model.screen of
-                        Just lobby ->
-                            applyGuestLink msgs
-                                model
-                                (GuestLink.handlePeer (TableDriver.guestConfig model)
-                                    model.env.settings
-                                    model.env.seed
-                                    msgs.hostGoneCheck
-                                    value
-                                    (let
-                                        empty =
-                                            GuestTable.emptyModel
-                                     in
-                                     { empty | presence = lobby.presence }
-                                    )
+    case Screen.query model.screen of
+        Screen.AtLobby lobby ->
+            case Decode.decodeValue (Decode.field "t" Decode.string) value of
+                Ok "st" ->
+                    if isOnlineGuest model then
+                        applyGuestLink msgs
+                            model
+                            (GuestLink.handlePeer (TableDriver.guestConfig model)
+                                model.env.settings
+                                model.env.seed
+                                msgs.hostGoneCheck
+                                value
+                                (let
+                                    empty =
+                                        GuestTable.emptyModel
+                                 in
+                                 { empty | presence = lobby.presence }
                                 )
+                            )
 
-                        Nothing ->
-                            ( model, Cmd.none )
+                    else
+                        handleLobby msgs (Lobby.PeerMsg value) model
 
-                else
+                _ ->
                     handleLobby msgs (Lobby.PeerMsg value) model
 
-            _ ->
-                handleLobby msgs (Lobby.PeerMsg value) model
+        Screen.AtTable (Screen.Host host0) ->
+            let
+                ( host1, cmd ) =
+                    HostLink.handlePeer (TableDriver.hostConfig model) model.env.settings value host0
+            in
+            TableDriver.applyHost model (Just host0) host1 cmd msgs.host
 
-    else if Screen.isHostPlay model.screen then
-        case Screen.host model.screen of
-            Just host0 ->
-                let
-                    ( host1, cmd ) =
-                        HostLink.handlePeer (TableDriver.hostConfig model) model.env.settings value host0
-                in
-                TableDriver.applyHost model (Just host0) host1 cmd msgs.host
+        Screen.AtTable (Screen.Guest guest0) ->
+            applyGuestLink msgs
+                model
+                (GuestLink.handlePeer (TableDriver.guestConfig model)
+                    model.env.settings
+                    model.env.seed
+                    msgs.hostGoneCheck
+                    value
+                    guest0
+                )
 
-            Nothing ->
-                ( model, Cmd.none )
+        Screen.AtOver (Over.Guest guestResult) ->
+            let
+                guest0 =
+                    Over.hydrateGuest guestResult
+            in
+            applyGuestLink msgs
+                model
+                (GuestLink.handlePeer (TableDriver.guestConfig model)
+                    model.env.settings
+                    model.env.seed
+                    msgs.hostGoneCheck
+                    value
+                    guest0
+                )
 
-    else if Screen.isGuestPlay model.screen then
-        case Screen.guest model.screen of
-            Just guest0 ->
-                applyGuestLink msgs
-                    model
-                    (GuestLink.handlePeer (TableDriver.guestConfig model)
-                        model.env.settings
-                        model.env.seed
-                        msgs.hostGoneCheck
-                        value
-                        guest0
-                    )
-
-            Nothing ->
-                ( model, Cmd.none )
-
-    else if Screen.isOver model.screen then
-        case Screen.over model.screen of
-            Just (Over.Guest guestResult) ->
-                let
-                    guest0 =
-                        Over.hydrateGuest guestResult
-                in
-                applyGuestLink msgs
-                    model
-                    (GuestLink.handlePeer (TableDriver.guestConfig model)
-                        model.env.settings
-                        model.env.seed
-                        msgs.hostGoneCheck
-                        value
-                        guest0
-                    )
-
-            _ ->
-                ( model, Cmd.none )
-
-    else
-        ( model, Cmd.none )
+        _ ->
+            ( model, Cmd.none )
 
 
 settingsLoaded : Decode.Value -> Root -> ( Root, Cmd msg )
@@ -363,8 +340,8 @@ settingsLoaded value model =
             ( { model
                 | env = { env | settings = settings }
                 , screen =
-                    case Screen.setupModel model.screen of
-                        Just setup0 ->
+                    case Screen.query model.screen of
+                        Screen.AtSetup setup0 ->
                             Screen.setup
                                 { setup0
                                     | settings = settings
@@ -376,7 +353,7 @@ settingsLoaded value model =
                                             Setup.Local
                                 }
 
-                        Nothing ->
+                        _ ->
                             model.screen
               }
             , Cmd.none
@@ -407,33 +384,29 @@ setAuto auto model msgs =
 
 quitToSetup : Root -> ( Root, Cmd msg )
 quitToSetup model =
-    ( { model
-        | screen =
-            Screen.quit { mode = Setup.Local, settings = model.env.settings } model.screen
-                |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
-      }
+    ( { model | screen = quitToLocalSetup model }
     , Cmd.none
     )
 
 
 guestRequestPause : Root -> Msgs msg -> ( Root, Cmd msg )
 guestRequestPause model msgs =
-    case Screen.guest model.screen of
-        Just guest0 ->
+    case Screen.query model.screen of
+        Screen.AtTable (Screen.Guest guest0) ->
             let
                 ( m2, cmd ) =
                     TableDriver.applyGuest model (Just guest0) { guest0 | menuOpen = False } Cmd.none msgs.guest
             in
             ( m2, Cmd.batch [ cmd, Ports.peerCmd (OnlineGuest.encodeEmitAct Protocol.Pause) ] )
 
-        Nothing ->
+        _ ->
             ( model, Cmd.none )
 
 
 hostHeartbeat : Time.Posix -> Root -> Msgs msg -> ( Root, Cmd msg )
 hostHeartbeat posix model msgs =
-    case Screen.host model.screen of
-        Just host0 ->
+    case Screen.query model.screen of
+        Screen.AtTable (Screen.Host host0) ->
             case HostLink.heartbeat (TableDriver.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
                 Just ( host1, cmd ) ->
                     TableDriver.applyHost model (Just host0) host1 cmd msgs.host
@@ -441,27 +414,13 @@ hostHeartbeat posix model msgs =
                 Nothing ->
                     ( model, Cmd.none )
 
-        Nothing ->
+        _ ->
             ( model, Cmd.none )
 
 
 hostGoneCheck : Int -> Root -> Msgs msg -> ( Root, Cmd msg )
 hostGoneCheck token model msgs =
-    let
-        guest0 =
-            case Screen.guest model.screen of
-                Just g ->
-                    Just g
-
-                Nothing ->
-                    case Screen.over model.screen of
-                        Just (Over.Guest result) ->
-                            Just (Over.hydrateGuest result)
-
-                        _ ->
-                            Nothing
-    in
-    case guest0 of
+    case Screen.currentGuest model.screen of
         Just g0 ->
             case GuestLink.checkHostGone model.env.settings model.env.seed token g0 of
                 GuestLink.Stay g1 gcmd extra ->
@@ -472,15 +431,7 @@ hostGoneCheck token model msgs =
                     ( m2, Cmd.batch [ cmd, extra ] )
 
                 GuestLink.BackToLobby lobby ->
-                    ( { model
-                        | screen =
-                            Screen.enterLobby lobby model.screen
-                                |> Maybe.withDefault
-                                    (Screen.setup Setup.init
-                                        |> Screen.enterLobby lobby
-                                        |> Maybe.withDefault (Screen.setup Setup.init)
-                                    )
-                      }
+                    ( { model | screen = enterLobbyOrReset lobby model.screen }
                     , Cmd.none
                     )
 
@@ -524,13 +475,13 @@ leaveOnline model msgs =
             Lobby.init { oname = model.env.settings.oname, seed = model.env.seed }
 
         nextScreen =
-            if Screen.isLobby model.screen then
-                Screen.quit { mode = Setup.Local, settings = model.env.settings } model.screen
-                    |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
+            case Screen.query model.screen of
+                Screen.AtLobby _ ->
+                    quitToLocalSetup model
 
-            else
-                Screen.enterLobby lobby model.screen
-                    |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
+                _ ->
+                    Screen.step (Screen.EnterLobby lobby) model.screen
+                        |> Maybe.withDefault (Screen.setup { mode = Setup.Local, settings = model.env.settings })
     in
     ( { model | screen = nextScreen }, leaveCmd )
 
@@ -546,19 +497,31 @@ applyGuestLink msgs model out =
             ( m2, Cmd.batch [ cmd, extra ] )
 
         GuestLink.BackToLobby lobby ->
-            case Screen.enterLobby lobby model.screen of
-                Just screen ->
-                    ( { model | screen = screen }, Cmd.none )
+            ( { model | screen = enterLobbyOrReset lobby model.screen }
+            , Cmd.none
+            )
 
-                Nothing ->
-                    ( { model
-                        | screen =
-                            Screen.setup Setup.init
-                                |> Screen.enterLobby lobby
-                                |> Maybe.withDefault (Screen.setup Setup.init)
-                      }
-                    , Cmd.none
-                    )
+
+quitToLocalSetup : Root -> Screen.Screen
+quitToLocalSetup model =
+    let
+        setup_ =
+            { mode = Setup.Local, settings = model.env.settings }
+    in
+    Screen.step (Screen.QuitTo setup_) model.screen
+        |> Maybe.withDefault (Screen.setup setup_)
+
+
+enterLobbyOrReset : Lobby.Model -> Screen.Screen -> Screen.Screen
+enterLobbyOrReset lobby screen =
+    case Screen.step (Screen.EnterLobby lobby) screen of
+        Just next ->
+            next
+
+        Nothing ->
+            Screen.setup Setup.init
+                |> Screen.step (Screen.EnterLobby lobby)
+                |> Maybe.withDefault (Screen.setup Setup.init)
 
 
 isOnlineGuest : Root -> Bool

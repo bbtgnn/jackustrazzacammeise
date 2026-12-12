@@ -29,7 +29,13 @@ tests =
                 in
                 Expect.all
                     [ \_ -> Expect.equal False model.env.reducedMotion
-                    , \_ -> Expect.equal True (Screen.isSetup model.screen)
+                    , \_ ->
+                        case Screen.query model.screen of
+                            Screen.AtSetup _ ->
+                                Expect.pass
+
+                            _ ->
+                                Expect.fail "expected AtSetup"
                     , \_ -> Expect.equal Nothing (Screen.match model.screen)
                     ]
                     ()
@@ -43,8 +49,13 @@ tests =
                         Main.update (Main.SetupMsg Setup.StartMatch) model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Screen.isTable model1.screen)
-                    , \_ -> Expect.equal True (Screen.isLocalPlay model1.screen)
+                    [ \_ ->
+                        case Screen.query model1.screen of
+                            Screen.AtTable (Screen.Local _) ->
+                                Expect.pass
+
+                            _ ->
+                                Expect.fail "expected AtTable Local"
                     , \_ ->
                         case Screen.match model1.screen of
                             Just _ ->
@@ -64,7 +75,13 @@ tests =
                         Main.update (Main.SetupMsg (Setup.SetMode Setup.Online)) model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Screen.isLobby model1.screen)
+                    [ \_ ->
+                        case Screen.query model1.screen of
+                            Screen.AtLobby _ ->
+                                Expect.pass
+
+                            _ ->
+                                Expect.fail "expected AtLobby"
                     , \_ ->
                         Main.view model1
                             |> Query.fromHtml
