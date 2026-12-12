@@ -1,0 +1,16 @@
+{
+  "name": "@loom/elm-headless",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "test": "ELM_HOME=${ELM_HOME:-../../.elm-home} elm-test --compiler ./node_modules/.bin/elm",
+    "typecheck": "ELM_HOME=${ELM_HOME:-../../.elm-home} elm make --docs=elm-stuff/docs.json",
+    "format": "elm-format --yes src tests",
+    "format:check": "elm-format --validate src tests"
+  },
+  "devDependencies": {
+    "elm": "0.19.1-6",
+    "elm-format": "0.8.8",
+    "elm-test": "0.19.1-revision18"
+  }
+}
