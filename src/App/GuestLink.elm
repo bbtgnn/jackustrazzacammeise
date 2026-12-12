@@ -5,7 +5,7 @@ module App.GuestLink exposing
     )
 
 {-| Guest online I/O: apply host `st`, peers/host-gone watch, lobby restore.
-Route crosses `Out` only for the guest role. Presence policy lives in `Online.Presence`.
+Route crosses `Out` only for the guest role. Peer policy lives in `Online.Presence`.
 -}
 
 import Json.Decode as Decode
@@ -45,7 +45,7 @@ handlePeer cfg settings seed hostGoneMsg value guest0 =
             handleSt cfg settings seed value guest0
 
         Ok "peers" ->
-            handlePeersWire hostGoneMsg value guest0
+            handlePeersWire settings seed hostGoneMsg value guest0
 
         Ok "act" ->
             stay guest0 Cmd.none
@@ -56,76 +56,14 @@ handlePeer cfg settings seed hostGoneMsg value guest0 =
                     stay guest0 Cmd.none
 
                 Ok event ->
-                    case event of
-                        JoinFailed err ->
-                            ToLobby
-                                (let
-                                    l =
-                                        closedLobby settings seed guest0 (OnlinePresence.joinFailStatus err)
-
-                                    p =
-                                        l.presence
-                                 in
-                                 { l | presence = { p | connection = Conn.idle, hostRetries = 0 } }
-                                )
-
-                        Joined peerId ->
-                            case Conn.step (Joined peerId) guest0.presence.connection of
-                                Just lobbyConn ->
-                                    stay
-                                        (mapGuestPresence
-                                            (\p ->
-                                                { p
-                                                    | connection = lobbyConn
-                                                    , onlineStatus = ""
-                                                    , hostRetries = 0
-                                                }
-                                            )
-                                            guest0
-                                        )
-                                        (Task.perform (\p -> GuestTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now)
-
-                                Nothing ->
-                                    stay guest0 Cmd.none
-
-                        PeersChanged list ->
-                            case Conn.step (PeersChanged list) guest0.presence.connection of
-                                Just next ->
-                                    syncWatch hostGoneMsg (mapGuestPresence (\p -> { p | connection = next }) guest0) list
-
-                                Nothing ->
-                                    stay guest0 Cmd.none
-
-                        Leave ->
-                            case
-                                Conn.step Leave guest0.presence.connection
-                                    |> Maybe.andThen (Conn.step Reset)
-                            of
-                                Just idleConn ->
-                                    stay
-                                        (mapGuestPresence
-                                            (\p ->
-                                                { p
-                                                    | connection = idleConn
-                                                    , onlineStatus = ""
-                                                    , hostRetries = 0
-                                                }
-                                            )
-                                            guest0
-                                        )
-                                        Cmd.none
-
-                                Nothing ->
-                                    stay guest0 Cmd.none
-
-                        HostDeparted ->
-                            ToLobby (closedLobby settings seed guest0 "Il banco ha lasciato la partita.")
-
-                        SnapshotClosed ->
-                            ToLobby (closedLobby settings seed guest0 "Tavolo chiuso.")
-
-                        _ ->
-                            stay guest0 Cmd.none
+                    applyPeerOut settings
+                        seed
+                        guest0
+                        (OnlinePresence.handlePeer OnlinePresence.AtGuestTable
+                            (peerCtx settings seed hostGoneMsg)
+                            (OnlinePresence.WireEvent event)
+                            guest0.presence
+                        )
 
 
 handleSt : GuestTable.Config -> Settings -> Int -> Decode.Value -> GuestTable.Model -> Out msg
@@ -174,38 +112,72 @@ handleSt cfg settings seed value guest0 =
                         stay guest2 (GuestTable.effectsToCmd effects)
 
 
-handlePeersWire : (Int -> msg) -> Decode.Value -> GuestTable.Model -> Out msg
-handlePeersWire hostGoneMsg value guest0 =
+handlePeersWire : Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> Out msg
+handlePeersWire settings seed hostGoneMsg value guest0 =
     case Decode.decodeValue Host.decodePeersDelta value of
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
-                    case Conn.step (PeersChanged list) guest0.presence.connection of
-                        Just next ->
-                            syncWatch hostGoneMsg (mapGuestPresence (\p -> { p | connection = next }) guest0) list
-
-                        Nothing ->
-                            stay guest0 Cmd.none
+                    applyPeerOut settings
+                        seed
+                        guest0
+                        (OnlinePresence.handlePeer OnlinePresence.AtGuestTable
+                            (peerCtx settings seed hostGoneMsg)
+                            (OnlinePresence.WireEvent (PeersChanged list))
+                            guest0.presence
+                        )
 
                 _ ->
                     stay guest0 Cmd.none
 
         Ok delta ->
-            case Conn.step (PeersChanged delta.peers) guest0.presence.connection of
-                Nothing ->
-                    stay guest0 Cmd.none
+            applyPeerOut settings
+                seed
+                guest0
+                (OnlinePresence.handlePeer OnlinePresence.AtGuestTable
+                    (peerCtx settings seed hostGoneMsg)
+                    (OnlinePresence.PeersDelta delta.peers)
+                    guest0.presence
+                )
 
-                Just conn1 ->
-                    syncWatch hostGoneMsg (mapGuestPresence (\p -> { p | connection = conn1 }) guest0) delta.peers
+
+peerCtx : Settings -> Int -> (Int -> msg) -> OnlinePresence.PeerCtx msg
+peerCtx settings seed hostGoneMsg =
+    { name = Conn.trimDisplayName settings.oname
+    , seed = seed
+    , hostGoneMsg = hostGoneMsg
+    }
 
 
-syncWatch : (Int -> msg) -> GuestTable.Model -> List Conn.PeerInfo -> Out msg
-syncWatch hostGoneMsg guest0 peers =
+applyPeerOut : Settings -> Int -> GuestTable.Model -> OnlinePresence.PeerOut msg -> Out msg
+applyPeerOut settings seed guest0 out =
     let
-        ( presence1, rootCmd ) =
-            OnlinePresence.armGone hostGoneMsg guest0.presence peers
+        guest1 =
+            { guest0 | presence = out.presence }
     in
-    Stay { guest0 | presence = presence1 } Cmd.none rootCmd
+    case out.intent of
+        OnlinePresence.Continue ->
+            Stay guest1 Cmd.none out.cmd
+
+        OnlinePresence.RequestPublishPresence ->
+            Stay guest1
+                (Task.perform (\p -> GuestTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now)
+                out.cmd
+
+        OnlinePresence.ReturnToLobby status ->
+            ToLobby (closedLobby settings seed guest1 status)
+
+        OnlinePresence.ResetLobbySeats ->
+            stay guest1 Cmd.none
+
+        OnlinePresence.LobbyClosed ->
+            stay guest1 Cmd.none
+
+        OnlinePresence.ApplyMatchPresence ->
+            Stay guest1 Cmd.none out.cmd
+
+        OnlinePresence.RetryJoin _ ->
+            stay guest1 Cmd.none
 
 
 checkHostGone : Settings -> Int -> Int -> GuestTable.Model -> Out msg
@@ -244,8 +216,7 @@ closedLobby settings seed guestModel status =
     let
         wire =
             OnlinePresence.clearWatch (OnlinePresence.stepClosed guestModel.presence)
-    in
-    let
+
         lobby0 =
             Lobby.init { oname = settings.oname, seed = seed }
     in

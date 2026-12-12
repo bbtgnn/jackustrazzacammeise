@@ -1,25 +1,36 @@
 module Online.Presence exposing
     ( GoneCheck(..)
-    , JoinResult(..)
+    , LeaveOp(..)
+    , PeerCtx
+    , PeerInput(..)
+    , PeerIntent(..)
+    , PeerOut
+    , PeerSite(..)
     , Presence
-    , armGone
+    , applyLocalLeave
     , checkGone
     , clearWatch
+    , encodeLeave
+    , encodeLeaveAfterClosed
+    , handlePeer
     , idle
-    , joinFailStatus
-    , joinRetry
+    , leaveCmds
+    , leaveOp
     , randomCode
     , stepClosed
     )
 
-{-| Online table-room presence record + policy (host-gone arm/check, join retry).
+{-| Online table-room presence record + peer/leave policy.
 
-Distinct from `Domain.Deal` / `Copy` match helpers and `Online.Connection` (network FSM).
-Lobby and Table Host/Guest embed `Presence`; HostLink/GuestLink call the policy helpers.
+Peer-event handling and leave wire ops live here; Lobby / HostLink / GuestLink
+are thin adapters. Distinct from `Domain.Deal` / `Copy` and `Online.Connection`.
 
 -}
 
+import Json.Encode as Encode
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
+import Online.Host as Host
+import Ports
 import Process
 import Task
 
@@ -51,6 +62,333 @@ idle =
     , hostGoneArmed = False
     , hostGoneCheck = 0
     }
+
+
+
+-- LEAVE
+
+
+{-| What leave wire to send for the current connection role.
+-}
+type LeaveOp
+    = NoLeave
+    | EmitLeave
+    | EmitClosedThenLeave
+
+
+leaveOp : Connection -> LeaveOp
+leaveOp connection =
+    case Conn.role connection of
+        Just Host ->
+            EmitClosedThenLeave
+
+        Just Guest ->
+            EmitLeave
+
+        Nothing ->
+            -- Non-idle role-less (Left / HostGone) → EmitLeave; Route matches Lobby leave wire.
+            if Conn.isIdle connection then
+                NoLeave
+
+            else
+                EmitLeave
+
+
+{-| Host leave: closed `st` then deferred `afterClosed` (sends encodeLeaveAfterClosed).
+Guest / non-idle: encodeLeave. Idle with no role: none.
+-}
+leaveCmds : msg -> Connection -> Cmd msg
+leaveCmds afterClosed connection =
+    case leaveOp connection of
+        NoLeave ->
+            Cmd.none
+
+        EmitLeave ->
+            Ports.peerCmd encodeLeave
+
+        EmitClosedThenLeave ->
+            Cmd.batch
+                [ Ports.peerCmd Host.encodeClosedSt
+                , Task.succeed () |> Task.perform (\_ -> afterClosed)
+                ]
+
+
+{-| Plain leave wire (`op: leave`) for EmitLeave paths.
+-}
+encodeLeave : Encode.Value
+encodeLeave =
+    Conn.encodeLeave
+
+
+{-| Same wire op as `encodeLeave`; name marks HostTable/Lobby leave after closed-st.
+-}
+encodeLeaveAfterClosed : Encode.Value
+encodeLeaveAfterClosed =
+    encodeLeave
+
+
+{-| Local leave: step Leave→Reset (or Reset), clear status/retries/host-gone watch.
+-}
+applyLocalLeave : Presence -> Presence
+applyLocalLeave presence =
+    let
+        afterLeave =
+            case Conn.step Leave presence.connection of
+                Just left ->
+                    Conn.step Reset left |> Maybe.withDefault Conn.idle
+
+                Nothing ->
+                    Conn.step Reset presence.connection |> Maybe.withDefault Conn.idle
+    in
+    { presence
+        | connection = afterLeave
+        , onlineStatus = ""
+        , hostRetries = 0
+        , remoteHostId = Nothing
+        , hostGoneArmed = False
+        , hostGoneCheck = presence.hostGoneCheck + 1
+    }
+
+
+
+-- PEER HANDLER
+
+
+{-| Where the peer event is handled — parameterises Leave / Peers / JoinFailed policy.
+-}
+type PeerSite
+    = AtLobby
+    | AtHostTable
+    | AtGuestTable
+
+
+type alias PeerCtx msg =
+    { name : String
+    , seed : Int
+    , hostGoneMsg : Int -> msg
+    }
+
+
+{-| Decoded peer input: a Connection event, or a peers delta wire (has left/rejoining).
+-}
+type PeerInput
+    = WireEvent Event
+    | PeersDelta (List Conn.PeerInfo)
+
+
+type PeerIntent
+    = Continue
+    | ResetLobbySeats
+    | LobbyClosed
+    | ApplyMatchPresence
+    | RequestPublishPresence
+    | RetryJoin { code : String, name : String }
+    | ReturnToLobby String
+
+
+type alias PeerOut msg =
+    { presence : Presence
+    , seed : Int
+    , cmd : Cmd msg
+    , intent : PeerIntent
+    }
+
+
+stay : Presence -> Int -> PeerOut msg
+stay presence seed =
+    { presence = presence, seed = seed, cmd = Cmd.none, intent = Continue }
+
+
+{-| One peer-event policy for Lobby / Host table / Guest table.
+-}
+handlePeer : PeerSite -> PeerCtx msg -> PeerInput -> Presence -> PeerOut msg
+handlePeer site ctx input presence =
+    case input of
+        PeersDelta peers ->
+            handlePeersChanged site ctx True peers presence
+
+        WireEvent event ->
+            case event of
+                PeersChanged peers ->
+                    handlePeersChanged site ctx False peers presence
+
+                JoinFailed err ->
+                    handleJoinFailed site ctx err presence
+
+                Leave ->
+                    handleLeaveEvent site ctx.seed presence
+
+                Joined peerId ->
+                    case Conn.step (Joined peerId) presence.connection of
+                        Just lobbyConn ->
+                            { presence =
+                                { presence
+                                    | connection = lobbyConn
+                                    , onlineStatus = ""
+                                    , hostRetries = 0
+                                }
+                            , seed = ctx.seed
+                            , cmd = Cmd.none
+                            , intent = RequestPublishPresence
+                            }
+
+                        Nothing ->
+                            stay presence ctx.seed
+
+                HostDeparted ->
+                    handleClosed site ctx.seed "Il banco ha lasciato la partita." presence
+
+                SnapshotClosed ->
+                    handleClosed site ctx.seed "Tavolo chiuso." presence
+
+                _ ->
+                    stay presence ctx.seed
+
+
+handlePeersChanged : PeerSite -> PeerCtx msg -> Bool -> List Conn.PeerInfo -> Presence -> PeerOut msg
+handlePeersChanged site ctx hasDelta peers presence =
+    case Conn.step (PeersChanged peers) presence.connection of
+        Nothing ->
+            stay presence ctx.seed
+
+        Just next ->
+            let
+                presence1 =
+                    { presence | connection = next }
+            in
+            case site of
+                AtHostTable ->
+                    if hasDelta && Conn.isInMatch next then
+                        { presence = presence1
+                        , seed = ctx.seed
+                        , cmd = Cmd.none
+                        , intent = ApplyMatchPresence
+                        }
+
+                    else
+                        stay presence1 ctx.seed
+
+                AtGuestTable ->
+                    let
+                        ( presence2, cmd ) =
+                            armGone ctx.hostGoneMsg presence1 peers
+                    in
+                    { presence = presence2, seed = ctx.seed, cmd = cmd, intent = Continue }
+
+                AtLobby ->
+                    let
+                        ( presence2, cmd ) =
+                            armGone ctx.hostGoneMsg presence1 peers
+                    in
+                    { presence = presence2, seed = ctx.seed, cmd = cmd, intent = Continue }
+
+
+handleLeaveEvent : PeerSite -> Int -> Presence -> PeerOut msg
+handleLeaveEvent site seed presence =
+    case
+        Conn.step Leave presence.connection
+            |> Maybe.andThen (Conn.step Reset)
+    of
+        Nothing ->
+            stay presence seed
+
+        Just idleConn ->
+            case site of
+                AtLobby ->
+                    { presence = { presence | connection = idleConn, onlineStatus = "" }
+                    , seed = seed
+                    , cmd = Cmd.none
+                    , intent = ResetLobbySeats
+                    }
+
+                AtHostTable ->
+                    stay
+                        { presence
+                            | connection = idleConn
+                            , onlineStatus = ""
+                            , hostRetries = 0
+                        }
+                        seed
+
+                AtGuestTable ->
+                    stay
+                        { presence
+                            | connection = idleConn
+                            , onlineStatus = ""
+                            , hostRetries = 0
+                        }
+                        seed
+
+
+handleJoinFailed : PeerSite -> PeerCtx msg -> String -> Presence -> PeerOut msg
+handleJoinFailed site ctx err presence =
+    case site of
+        AtGuestTable ->
+            let
+                status =
+                    joinFailStatus err
+            in
+            { presence =
+                { presence
+                    | connection = Conn.idle
+                    , onlineStatus = status
+                    , hostRetries = 0
+                }
+            , seed = ctx.seed
+            , cmd = Cmd.none
+            , intent = ReturnToLobby status
+            }
+
+        AtLobby ->
+            joinFailedRetry ctx err presence
+
+        AtHostTable ->
+            joinFailedRetry ctx err presence
+
+
+joinFailedRetry : PeerCtx msg -> String -> Presence -> PeerOut msg
+joinFailedRetry ctx err presence =
+    case joinRetry (Conn.role presence.connection) err ctx.name ctx.seed presence of
+        Retry retry ->
+            { presence = retry.presence
+            , seed = retry.seed
+            , cmd = Cmd.none
+            , intent = RetryJoin { code = retry.code, name = retry.name }
+            }
+
+        Fail p1 _ ->
+            stay p1 ctx.seed
+
+
+handleClosed : PeerSite -> Int -> String -> Presence -> PeerOut msg
+handleClosed site seed status presence =
+    case site of
+        AtHostTable ->
+            stay presence seed
+
+        AtLobby ->
+            let
+                presence1 =
+                    clearWatch (stepClosed presence)
+                        |> (\p -> { p | onlineStatus = status })
+            in
+            { presence = presence1
+            , seed = seed
+            , cmd = Cmd.none
+            , intent = LobbyClosed
+            }
+
+        AtGuestTable ->
+            let
+                presence1 =
+                    clearWatch (stepClosed presence)
+                        |> (\p -> { p | onlineStatus = status })
+            in
+            { presence = presence1
+            , seed = seed
+            , cmd = Cmd.none
+            , intent = ReturnToLobby status
+            }
 
 
 

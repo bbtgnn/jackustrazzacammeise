@@ -4,7 +4,10 @@ module PageLobby exposing (tests)
 -}
 
 import Expect
-import Online.Connection as Conn exposing (Role(..))
+import Json.Encode as Encode
+import Online.Connection as Conn exposing (Event(..), Role(..))
+import Online.Guest as Guest
+import Online.Host as Host
 import Page.Lobby as Lobby exposing (Intent(..), Msg(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -14,6 +17,41 @@ import Test.Html.Selector as Selector
 seeded : Lobby.Model
 seeded =
     Lobby.init { oname = "Giò", seed = 42 }
+
+
+lobbyPeers : List Conn.PeerInfo
+lobbyPeers =
+    [ { peer = "host-id", name = "Banco", role = Just "host", sameTab = True, t = 1 }
+    , { peer = "guest-id", name = "Ospite", role = Just "guest", sameTab = False, t = 2 }
+    ]
+
+
+{-| Host at Lobby with dirtied seat state — peer Leave should reset via ResetLobbySeats.
+-}
+hostLobbyDirtySeats : Lobby.Model
+hostLobbyDirtySeats =
+    let
+        conn =
+            Conn.idle
+                |> Conn.step (StartJoin Host "ab12" "Giò")
+                |> Maybe.andThen (Conn.step (Joined "host-id"))
+                |> Maybe.andThen (Conn.step (PeersChanged lobbyPeers))
+                |> Maybe.withDefault Conn.idle
+
+        p =
+            seeded.presence
+
+        h =
+            seeded.host
+
+        g =
+            Guest.init
+    in
+    { seeded
+        | presence = { p | connection = conn, onlineCode = "ab12" }
+        , host = { h | cpuFill = 3, episode = "dirty" }
+        , guest = { g | ep = "dirty", seq = 9 }
+    }
 
 
 withCode : String -> Lobby.Model -> Lobby.Model
@@ -106,6 +144,22 @@ tests =
                         Lobby.update LeaveTable seeded
                 in
                 Expect.equal QuitToSetup intent
+        , test "peer Leave resets host/guest seats to Host.init/Guest.init" <|
+            \_ ->
+                let
+                    leaveWire =
+                        Encode.object [ ( "t", Encode.string "left" ) ]
+
+                    ( after, _, intent ) =
+                        Lobby.update (PeerMsg leaveWire) hostLobbyDirtySeats
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Stay intent
+                    , \_ -> Expect.equal Host.init after.host
+                    , \_ -> Expect.equal Guest.init after.guest
+                    , \_ -> Expect.equal True (Conn.isIdle after.presence.connection)
+                    ]
+                    ()
         , test "StartMatch when not ready stays" <|
             \_ ->
                 let

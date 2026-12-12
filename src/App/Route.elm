@@ -16,6 +16,7 @@ import App.Screen as Screen exposing (Root)
 import App.TableDriver as TableDriver
 import Json.Decode as Decode
 import Online.Connection as Conn exposing (Role(..))
+import Online.Presence as OnlinePresence
 import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup
@@ -341,15 +342,16 @@ leaveOnline model msgs =
                 |> Maybe.map .connection
                 |> Maybe.withDefault Conn.idle
 
+        -- leaveOp policy matches Lobby (incl. Nothing+non-idle → EmitLeave).
         leaveCmd =
-            case Conn.role connection of
-                Just Host ->
+            case OnlinePresence.leaveOp connection of
+                OnlinePresence.EmitClosedThenLeave ->
                     Cmd.map msgs.host (HostLink.leaveCmds connection)
 
-                Just Guest ->
-                    Ports.peerCmd Conn.encodeLeave
+                OnlinePresence.EmitLeave ->
+                    Ports.peerCmd OnlinePresence.encodeLeave
 
-                Nothing ->
+                OnlinePresence.NoLeave ->
                     Cmd.none
 
         lobby =

@@ -8,7 +8,7 @@ module App.HostLink exposing
     )
 
 {-| Host-authoritative online I/O: begin/rematch/leave, peer acts, presence, heartbeat.
-Route crosses `Out` only for the host role. Join-retry policy lives in `Online.Presence`.
+Route crosses `Out` only for the host role. Peer/leave policy lives in `Online.Presence`.
 -}
 
 import Copy
@@ -130,18 +130,7 @@ rematch cfg settings seed host0 =
 
 leaveCmds : Conn.Connection -> Cmd HostTable.Msg
 leaveCmds connection =
-    case Conn.role connection of
-        Just Host ->
-            Cmd.batch
-                [ Ports.peerCmd Host.encodeClosedSt
-                , Task.succeed () |> Task.perform (\_ -> HostTable.PeerLeaveAfterClosed)
-                ]
-
-        Just Guest ->
-            Ports.peerCmd Conn.encodeLeave
-
-        Nothing ->
-            Cmd.none
+    OnlinePresence.leaveCmds HostTable.PeerLeaveAfterClosed connection
 
 
 
@@ -180,7 +169,7 @@ handlePeer cfg settings value host0 =
                     Stay host0 Cmd.none
 
         Ok "peers" ->
-            handlePeersWire cfg value host0
+            handlePeersWire cfg settings value host0
 
         Ok "st" ->
             Stay host0 Cmd.none
@@ -191,98 +180,105 @@ handlePeer cfg settings value host0 =
                     Stay host0 Cmd.none
 
                 Ok event ->
-                    case event of
-                        JoinFailed err ->
-                            handleJoinFailed settings err host0
-
-                        Joined peerId ->
-                            case Conn.step (Joined peerId) host0.presence.connection of
-                                Just lobbyConn ->
-                                    Stay
-                                        (mapHostPresence
-                                            (\p ->
-                                                { p
-                                                    | connection = lobbyConn
-                                                    , onlineStatus = ""
-                                                    , hostRetries = 0
-                                                }
-                                            )
-                                            host0
-                                        )
-                                        (Task.perform (\p -> HostTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now)
-
-                                Nothing ->
-                                    Stay host0 Cmd.none
-
-                        PeersChanged list ->
-                            case Conn.step (PeersChanged list) host0.presence.connection of
-                                Just next ->
-                                    Stay (mapHostPresence (\p -> { p | connection = next }) host0) Cmd.none
-
-                                Nothing ->
-                                    Stay host0 Cmd.none
-
-                        Leave ->
-                            case
-                                Conn.step Leave host0.presence.connection
-                                    |> Maybe.andThen (Conn.step Reset)
-                            of
-                                Just idleConn ->
-                                    Stay
-                                        (mapHostPresence
-                                            (\p ->
-                                                { p
-                                                    | connection = idleConn
-                                                    , onlineStatus = ""
-                                                    , hostRetries = 0
-                                                }
-                                            )
-                                            host0
-                                        )
-                                        Cmd.none
-
-                                Nothing ->
-                                    Stay host0 Cmd.none
-
-                        _ ->
-                            Stay host0 Cmd.none
+                    applyPeerOut cfg
+                        Nothing
+                        host0
+                        (OnlinePresence.handlePeer OnlinePresence.AtHostTable
+                            (peerCtx settings host0)
+                            (OnlinePresence.WireEvent event)
+                            host0.presence
+                        )
 
 
-handlePeersWire : HostTable.Config -> Decode.Value -> HostTable.Model -> Out
-handlePeersWire cfg value host0 =
+handlePeersWire : HostTable.Config -> Settings -> Decode.Value -> HostTable.Model -> Out
+handlePeersWire cfg settings value host0 =
     case Decode.decodeValue Host.decodePeersDelta value of
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
-                    case Conn.step (PeersChanged list) host0.presence.connection of
-                        Just next ->
-                            Stay (mapHostPresence (\p -> { p | connection = next }) host0) Cmd.none
-
-                        Nothing ->
-                            Stay host0 Cmd.none
+                    applyPeerOut cfg
+                        Nothing
+                        host0
+                        (OnlinePresence.handlePeer OnlinePresence.AtHostTable
+                            (peerCtx settings host0)
+                            (OnlinePresence.WireEvent (PeersChanged list))
+                            host0.presence
+                        )
 
                 _ ->
                     Stay host0 Cmd.none
 
         Ok delta ->
-            case Conn.step (PeersChanged delta.peers) host0.presence.connection of
-                Nothing ->
-                    Stay host0 Cmd.none
+            applyPeerOut cfg
+                (Just { left = delta.left, rejoining = delta.rejoining })
+                host0
+                (OnlinePresence.handlePeer OnlinePresence.AtHostTable
+                    (peerCtx settings host0)
+                    (OnlinePresence.PeersDelta delta.peers)
+                    host0.presence
+                )
 
-                Just conn1 ->
+
+peerCtx : Settings -> HostTable.Model -> OnlinePresence.PeerCtx HostTable.Msg
+peerCtx settings host0 =
+    { name = displayName settings
+    , seed = host0.seed
+    , hostGoneMsg = \_ -> HostTable.PeerLeaveAfterClosed
+    }
+
+
+type alias PresenceDelta =
+    { left : List String
+    , rejoining : List { peer : String, name : String, sameTab : Bool }
+    }
+
+
+applyPeerOut :
+    HostTable.Config
+    -> Maybe PresenceDelta
+    -> HostTable.Model
+    -> OnlinePresence.PeerOut HostTable.Msg
+    -> Out
+applyPeerOut cfg maybeDelta host0 out =
+    let
+        host1 =
+            { host0 | presence = out.presence, seed = out.seed }
+    in
+    case out.intent of
+        OnlinePresence.Continue ->
+            Stay host1 out.cmd
+
+        OnlinePresence.RequestPublishPresence ->
+            Stay host1
+                (Cmd.batch
+                    [ out.cmd
+                    , Task.perform (\p -> HostTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now
+                    ]
+                )
+
+        OnlinePresence.RetryJoin { code, name } ->
+            Stay host1 (Ports.peerCmd (Conn.encodeJoin Host code name))
+
+        OnlinePresence.ApplyMatchPresence ->
+            case maybeDelta of
+                Just delta ->
                     let
-                        host1 =
-                            mapHostPresence (\p -> { p | connection = conn1 }) host0
+                        ( h2, cmd ) =
+                            applyPresence cfg delta.left delta.rejoining host1
                     in
-                    if Conn.isInMatch conn1 then
-                        let
-                            ( h2, cmd ) =
-                                applyPresence cfg delta.left delta.rejoining host1
-                        in
-                        Stay h2 cmd
+                    Stay h2 (Cmd.batch [ out.cmd, cmd ])
 
-                    else
-                        Stay host1 Cmd.none
+                Nothing ->
+                    Stay host1 out.cmd
+
+        OnlinePresence.ResetLobbySeats ->
+            Stay host1 out.cmd
+
+        OnlinePresence.LobbyClosed ->
+            Stay host1 out.cmd
+
+        OnlinePresence.ReturnToLobby _ ->
+            Stay host1 out.cmd
 
 
 handleAct : HostTable.Config -> String -> Protocol.Action -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
@@ -449,35 +445,8 @@ applyPresence cfg left rejoining host0 =
         ( host1, Cmd.none )
 
 
-handleJoinFailed : Settings -> String -> HostTable.Model -> Out
-handleJoinFailed settings err host0 =
-    case
-        OnlinePresence.joinRetry (Conn.role host0.presence.connection)
-            err
-            (displayName settings)
-            host0.seed
-            host0.presence
-    of
-        OnlinePresence.Retry { presence, seed, code, name } ->
-            Stay
-                { host0 | presence = presence, seed = seed }
-                (Ports.peerCmd (Conn.encodeJoin Host code name))
-
-        OnlinePresence.Fail presence _ ->
-            Stay { host0 | presence = presence } Cmd.none
-
-
 
 -- HELPERS
-
-
-mapHostPresence : (OnlinePresence.Presence -> OnlinePresence.Presence) -> HostTable.Model -> HostTable.Model
-mapHostPresence f host0 =
-    let
-        p =
-            host0.presence
-    in
-    { host0 | presence = f p }
 
 
 displayName : Settings -> String

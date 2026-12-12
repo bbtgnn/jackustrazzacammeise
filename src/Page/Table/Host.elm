@@ -348,7 +348,7 @@ update msg cfg model =
             )
 
         PeerLeaveAfterClosed ->
-            ( model, Ports.peerCmd Conn.encodeLeave )
+            ( model, Ports.peerCmd OnlinePresence.encodeLeaveAfterClosed )
 
         _ ->
             let

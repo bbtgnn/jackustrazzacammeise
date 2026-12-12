@@ -187,7 +187,7 @@ update msg model =
                     ( model, Cmd.none, Stay )
 
         PeerLeaveAfterClosed ->
-            ( model, Ports.peerCmd Conn.encodeLeave, Stay )
+            ( model, Ports.peerCmd OnlinePresence.encodeLeaveAfterClosed, Stay )
 
         HostGoneCheck token ->
             case OnlinePresence.checkGone token model.presence of
@@ -198,7 +198,12 @@ update msg model =
                     ( { model | presence = presence1 }, Cmd.none, Stay )
 
                 OnlinePresence.Confirmed presence1 ->
-                    tableClosed "Il banco ha lasciato la partita." { model | presence = presence1 }
+                    applyPeerOut { model | presence = presence1 }
+                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                            (peerCtx { model | presence = presence1 })
+                            (OnlinePresence.WireEvent HostDeparted)
+                            presence1
+                        )
 
 
 
@@ -212,6 +217,14 @@ mapPresence f model =
             model.presence
     in
     { model | presence = f p }
+
+
+peerCtx : Model -> OnlinePresence.PeerCtx Msg
+peerCtx model =
+    { name = Conn.trimDisplayName model.oname
+    , seed = model.seed
+    , hostGoneMsg = HostGoneCheck
+    }
 
 
 beginOnline : Role -> Model -> ( Model, Cmd Msg, Intent )
@@ -276,43 +289,12 @@ beginOnline role model =
 
 leave : Model -> ( Model, Cmd Msg, Intent )
 leave model =
-    let
-        afterLeave =
-            case Conn.step Leave model.presence.connection of
-                Just left ->
-                    Conn.step Reset left |> Maybe.withDefault Conn.idle
-
-                Nothing ->
-                    Conn.step Reset model.presence.connection |> Maybe.withDefault Conn.idle
-
-        leaveCmd =
-            case Conn.role model.presence.connection of
-                Just Host ->
-                    Cmd.batch
-                        [ Ports.peerCmd Host.encodeClosedSt
-                        , Task.succeed () |> Task.perform (\_ -> PeerLeaveAfterClosed)
-                        ]
-
-                _ ->
-                    if Conn.isIdle model.presence.connection then
-                        Cmd.none
-
-                    else
-                        Ports.peerCmd Conn.encodeLeave
-    in
-    ( mapPresence
-        (\p ->
-            { p
-                | connection = afterLeave
-                , onlineStatus = ""
-                , hostRetries = 0
-                , remoteHostId = Nothing
-                , hostGoneArmed = False
-                , hostGoneCheck = p.hostGoneCheck + 1
-            }
-        )
-        { model | host = Host.init, guest = Guest.init }
-    , leaveCmd
+    ( { model
+        | presence = OnlinePresence.applyLocalLeave model.presence
+        , host = Host.init
+        , guest = Guest.init
+      }
+    , OnlinePresence.leaveCmds PeerLeaveAfterClosed model.presence.connection
     , QuitToSetup
     )
 
@@ -326,7 +308,12 @@ handlePeerMsg value model =
         Ok "st" ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok SnapshotClosed ->
-                    tableClosed "Tavolo chiuso." model
+                    applyPeerOut model
+                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                            (peerCtx model)
+                            (OnlinePresence.WireEvent SnapshotClosed)
+                            model.presence
+                        )
 
                 _ ->
                     ( model, Cmd.none, Stay )
@@ -340,54 +327,12 @@ handlePeerMsg value model =
                     ( model, Cmd.none, Stay )
 
                 Ok event ->
-                    case event of
-                        JoinFailed err ->
-                            handleJoinFailed err model
-
-                        Joined peerId ->
-                            case Conn.step (Joined peerId) model.presence.connection of
-                                Just lobby ->
-                                    ( mapPresence
-                                        (\p -> { p | connection = lobby, onlineStatus = "", hostRetries = 0 })
-                                        model
-                                    , Task.perform (\p -> PublishPresence (toFloat (Time.posixToMillis p))) Time.now
-                                    , Stay
-                                    )
-
-                                Nothing ->
-                                    ( model, Cmd.none, Stay )
-
-                        PeersChanged list ->
-                            case Conn.step (PeersChanged list) model.presence.connection of
-                                Just next ->
-                                    syncHostWatch (mapPresence (\p -> { p | connection = next }) model) list
-
-                                Nothing ->
-                                    ( model, Cmd.none, Stay )
-
-                        Leave ->
-                            case
-                                Conn.step Leave model.presence.connection
-                                    |> Maybe.andThen (Conn.step Reset)
-                            of
-                                Just idleConn ->
-                                    ( mapPresence (\p -> { p | connection = idleConn, onlineStatus = "" })
-                                        { model | host = Host.init, guest = Guest.init }
-                                    , Cmd.none
-                                    , Stay
-                                    )
-
-                                Nothing ->
-                                    ( model, Cmd.none, Stay )
-
-                        HostDeparted ->
-                            tableClosed "Il banco ha lasciato la partita." model
-
-                        SnapshotClosed ->
-                            tableClosed "Tavolo chiuso." model
-
-                        _ ->
-                            ( model, Cmd.none, Stay )
+                    applyPeerOut model
+                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                            (peerCtx model)
+                            (OnlinePresence.WireEvent event)
+                            model.presence
+                        )
 
 
 handlePeersWire : Decode.Value -> Model -> ( Model, Cmd Msg, Intent )
@@ -396,75 +341,71 @@ handlePeersWire value model =
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
-                    case Conn.step (PeersChanged list) model.presence.connection of
-                        Just next ->
-                            syncHostWatch (mapPresence (\p -> { p | connection = next }) model) list
-
-                        Nothing ->
-                            ( model, Cmd.none, Stay )
+                    applyPeerOut model
+                        (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                            (peerCtx model)
+                            (OnlinePresence.WireEvent (PeersChanged list))
+                            model.presence
+                        )
 
                 _ ->
                     ( model, Cmd.none, Stay )
 
         Ok delta ->
-            case Conn.step (PeersChanged delta.peers) model.presence.connection of
-                Nothing ->
-                    ( model, Cmd.none, Stay )
+            let
+                h =
+                    model.host
 
-                Just conn1 ->
-                    let
-                        h =
-                            model.host
+                cpu =
+                    max 0 (min h.cpuFill (10 - List.length delta.peers))
 
-                        cpu =
-                            max 0 (min h.cpuFill (10 - List.length delta.peers))
+                withCpu =
+                    { model | host = { h | cpuFill = cpu } }
+            in
+            applyPeerOut withCpu
+                (OnlinePresence.handlePeer OnlinePresence.AtLobby
+                    (peerCtx withCpu)
+                    (OnlinePresence.PeersDelta delta.peers)
+                    withCpu.presence
+                )
 
-                        withCpu =
-                            mapPresence (\p -> { p | connection = conn1 })
-                                { model | host = { h | cpuFill = cpu } }
-                    in
-                    syncHostWatch withCpu delta.peers
 
-
-syncHostWatch : Model -> List Conn.PeerInfo -> ( Model, Cmd Msg, Intent )
-syncHostWatch model peers =
+applyPeerOut : Model -> OnlinePresence.PeerOut Msg -> ( Model, Cmd Msg, Intent )
+applyPeerOut model out =
     let
-        ( presence1, cmd ) =
-            OnlinePresence.armGone HostGoneCheck model.presence peers
+        model1 =
+            { model | presence = out.presence, seed = out.seed }
     in
-    ( { model | presence = presence1 }, cmd, Stay )
+    case out.intent of
+        OnlinePresence.Continue ->
+            ( model1, out.cmd, Stay )
 
+        OnlinePresence.ResetLobbySeats ->
+            ( { model1 | host = Host.init, guest = Guest.init }, out.cmd, Stay )
 
-tableClosed : String -> Model -> ( Model, Cmd Msg, Intent )
-tableClosed status model =
-    let
-        presence1 =
-            OnlinePresence.clearWatch (OnlinePresence.stepClosed model.presence)
-                |> (\p -> { p | onlineStatus = status })
-    in
-    ( { model | presence = presence1, guest = Guest.init }
-    , Cmd.none
-    , Stay
-    )
+        OnlinePresence.LobbyClosed ->
+            ( { model1 | guest = Guest.init }, out.cmd, Stay )
 
+        OnlinePresence.RequestPublishPresence ->
+            ( model1
+            , Cmd.batch
+                [ out.cmd
+                , Task.perform (\p -> PublishPresence (toFloat (Time.posixToMillis p))) Time.now
+                ]
+            , Stay
+            )
 
-handleJoinFailed : String -> Model -> ( Model, Cmd Msg, Intent )
-handleJoinFailed err model =
-    case
-        OnlinePresence.joinRetry (Conn.role model.presence.connection)
-            err
-            (Conn.trimDisplayName model.oname)
-            model.seed
-            model.presence
-    of
-        OnlinePresence.Retry { presence, seed, code, name } ->
-            ( { model | presence = presence, seed = seed }
+        OnlinePresence.RetryJoin { code, name } ->
+            ( model1
             , Ports.peerCmd (Conn.encodeJoin Host code name)
             , Stay
             )
 
-        OnlinePresence.Fail presence _ ->
-            ( { model | presence = presence }, Cmd.none, Stay )
+        OnlinePresence.ApplyMatchPresence ->
+            ( model1, out.cmd, Stay )
+
+        OnlinePresence.ReturnToLobby _ ->
+            ( model1, out.cmd, Stay )
 
 
 
