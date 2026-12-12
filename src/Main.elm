@@ -1,15 +1,17 @@
 module Main exposing (Model, Msg(..), Mode(..), init, main, update, view)
 
 import Browser
+import Browser.Dom as Dom
 import Browser.Events
 import Domain
 import Domain.Match as Match exposing (Action(..), Answer(..), Phase(..), Prompt(..), RegStage(..))
-import Html exposing (Html, b, br, button, div, h1, h2, header, input, li, main_, ol, p, section, small, span, text)
+import Html exposing (Html, Attribute, b, br, button, div, h1, h2, header, input, li, main_, ol, p, section, small, span, text)
 import Html.Attributes as Attr
 import Html.Events as Events
 import Json.Decode as Decode
 import Local.Session as Session
 import Local.Settings as Settings exposing (Settings, Speed(..))
+import Local.Ui as Ui
 import Ports
 import Process
 import Task
@@ -87,6 +89,7 @@ type Msg
     | PlayDrawnCard Int
     | SwapToggle Int
     | SwapFinish
+    | FocusNoOp
     | PeerIgnored
     | MediaIgnored
 
@@ -247,7 +250,9 @@ update msg model =
                 ( model, Cmd.none )
 
             else if model.paused then
-                ( { model | menuOpen = True }, Cmd.none )
+                ( { model | menuOpen = True }
+                , focusId (Ui.dialogSpec "pause-title").focusId
+                )
 
             else
                 ( { model
@@ -256,11 +261,12 @@ update msg model =
                     , afkLeft = Just (toFloat Match.afkMs)
                     , log = pushLog "Pausa (max 10 secondi)." model.log
                   }
-                , Cmd.none
+                , focusId (Ui.dialogSpec "pause-title").focusId
                 )
 
         Resume ->
             resumePlay False model
+                |> withFocus Ui.pauseFocusRestore
 
         QuitToSetup ->
             ( { model
@@ -297,6 +303,9 @@ update msg model =
 
         SwapFinish ->
             applyAnswer Done { model | swapSel = Nothing }
+
+        FocusNoOp ->
+            ( model, Cmd.none )
 
         PeerIgnored ->
             ( model, Cmd.none )
@@ -410,7 +419,9 @@ runSchedule model =
                     afterMatch model (Match.autoStep m) True
 
                 else
-                    ( { model | afkLeft = Just (toFloat Match.afkMs) }, Cmd.none )
+                    ( { model | afkLeft = Just (toFloat Match.afkMs) }
+                    , focusId (promptDialog (Match.prompt m)).focusId
+                    )
 
             else if Session.needsHumanTap model.settings.auto m then
                 let
@@ -446,12 +457,30 @@ afterMatch model m reschedule =
         delay =
             Session.delayMs model.settings.speed (Match.phase m)
 
-        cmd =
+        hadPrompt =
+            case model.match of
+                Just prev ->
+                    Match.prompt prev /= Nothing
+
+                Nothing ->
+                    False
+
+        promptGone =
+            hadPrompt && Match.prompt m == Nothing
+
+        schedCmd =
             if over || not reschedule || model.paused then
                 Cmd.none
 
             else
                 schedule sid delay
+
+        focusCmd =
+            if promptGone && not over then
+                focusId Ui.promptFocusRestore
+
+            else
+                Cmd.none
     in
     ( { model
         | match = Just m
@@ -466,7 +495,7 @@ afterMatch model m reschedule =
             else
                 model.swapSel
       }
-    , cmd
+    , Cmd.batch [ schedCmd, focusCmd ]
     )
 
 
@@ -566,15 +595,26 @@ tickClock dtMs model =
                                     if Match.isWaiting m then
                                         Just
                                             (afterMatch
-                                                { model | log = pushLog (Session.seatName m (Match.nextSeat m) ++ ": 10 secondi finiti, scarto automatico.") model.log }
+                                                { model
+                                                    | log =
+                                                        pushLog
+                                                            (Session.afkWaitLog (Session.seatName m (Match.nextSeat m)))
+                                                            model.log
+                                                }
                                                 (Match.apply ExpireAfk m)
                                                 True
                                             )
 
                                     else if Match.prompt m /= Nothing then
+                                        let
+                                            nm =
+                                                Session.promptSeat m
+                                                    |> Maybe.map (Session.seatName m)
+                                                    |> Maybe.withDefault "Qualcuno"
+                                        in
                                         Just
                                             (afterMatch
-                                                { model | log = pushLog "10 secondi finiti, scelta automatica." model.log }
+                                                { model | log = pushLog (Session.afkPromptLog nm) model.log }
                                                 (Match.apply ExpireAfk m)
                                                 True
                                             )
@@ -712,6 +752,86 @@ seatIsCpu m i =
 pushLog : String -> List String -> List String
 pushLog line log =
     List.take 30 (line :: log)
+
+
+focusId : String -> Cmd Msg
+focusId id =
+    Task.attempt (\_ -> FocusNoOp) (Dom.focus id)
+
+
+withFocus : String -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+withFocus id ( model, cmd ) =
+    ( model, Cmd.batch [ cmd, focusId id ] )
+
+
+promptDialog : Maybe Prompt -> Ui.DialogSpec
+promptDialog prompt =
+    case prompt of
+        Just (Swap _) ->
+            Ui.dialogSpec "prompt-swap-title"
+
+        _ ->
+            Ui.dialogSpec "prompt-rg-title"
+
+
+dialogAttrs : Ui.DialogSpec -> List (Attribute Msg)
+dialogAttrs d =
+    [ Attr.class "modal"
+    , Attr.attribute "role" d.role
+    , Attr.attribute "aria-modal" d.ariaModal
+    , Attr.attribute "aria-labelledby" d.ariaLabelledby
+    ]
+
+
+dialogTitle : Ui.DialogSpec -> String -> Html Msg
+dialogTitle d label =
+    h2 [ Attr.id d.ariaLabelledby, Attr.tabindex -1 ] [ text label ]
+
+
+afkCountdownBar : Maybe Float -> Html Msg
+afkCountdownBar afkLeft =
+    case afkLeft of
+        Nothing ->
+            text ""
+
+        Just left ->
+            let
+                f =
+                    Session.afkFraction left (toFloat Match.afkMs)
+            in
+            b
+                [ Attr.class "tb"
+                , Attr.attribute "aria-hidden" "true"
+                , Attr.style "transform" ("scaleX(" ++ String.fromFloat f ++ ")")
+                ]
+                []
+
+
+afkModalBar : Maybe Float -> Html Msg
+afkModalBar afkLeft =
+    case afkLeft of
+        Nothing ->
+            text ""
+
+        Just _ ->
+            div [ Attr.class "mtb" ] [ afkCountdownBar afkLeft ]
+
+
+afkSeatIndex : Model -> Match.Match -> Maybe Int
+afkSeatIndex model m =
+    case model.afkLeft of
+        Nothing ->
+            Nothing
+
+        Just _ ->
+            if model.paused then
+                Nothing
+
+            else if Match.isWaiting m then
+                Just (Match.nextSeat m)
+
+            else
+                Session.promptSeat m
 
 
 
@@ -991,7 +1111,7 @@ viewTable model =
                     , button [ Attr.type_ "button", Attr.id "pause", Attr.class "ic", Attr.attribute "aria-label" "Pausa e menu", Events.onClick PauseMenu ] [ text "II" ]
                     ]
                 , div [ Attr.id "felt", Attr.class "felt" ]
-                    (List.indexedMap (seatChip n me turn m) seats
+                    (List.indexedMap (seatChip model n me turn m) seats
                         ++ [ div [ Attr.class "mid" ]
                                 [ div [ Attr.id "pile", Attr.class "pile" ]
                                     (if List.isEmpty topCards then
@@ -1059,6 +1179,13 @@ viewTable model =
                                 |> Maybe.withDefault ""
                             )
                         ]
+                    , span [ Attr.id "acb" ]
+                        [ if waiting && not model.paused then
+                            afkCountdownBar model.afkLeft
+
+                          else
+                            text ""
+                        ]
                     ]
                 , promptOverlay model m
                 , if model.menuOpen then
@@ -1108,8 +1235,8 @@ actSubtitle m =
         "Aspettiamo che scarti…"
 
 
-seatChip : Int -> Int -> Int -> Match.Match -> Int -> Match.Seat -> Html Msg
-seatChip n me turn m i seat =
+seatChip : Model -> Int -> Int -> Int -> Match.Match -> Int -> Match.Seat -> Html Msg
+seatChip model n me turn m i seat =
     let
         angle =
             pi / 2 + toFloat (modBy n (i - me)) * 2 * pi / toFloat n
@@ -1132,6 +1259,9 @@ seatChip n me turn m i seat =
 
         canTap =
             Match.isWaiting m && i == turn && not seat.cpu
+
+        showAfk =
+            afkSeatIndex model m == Just i
     in
     div
         ([ Attr.classList
@@ -1170,6 +1300,13 @@ seatChip n me turn m i seat =
                      else
                         "fuori"
                     )
+                ]
+            , span [ Attr.class "cdw" ]
+                [ if showAfk then
+                    afkCountdownBar model.afkLeft
+
+                  else
+                    text ""
                 ]
             ]
         ]
@@ -1241,9 +1378,14 @@ promptOverlay model m =
             else
                 case prompt of
                     Regolamento r ->
+                        let
+                            d =
+                                Ui.dialogSpec "prompt-rg-title"
+                        in
                         div [ Attr.class "ov" ]
-                            [ div [ Attr.class "modal" ]
-                                [ h2 [] [ text "Carta Regolamento" ]
+                            [ div (dialogAttrs d)
+                                [ dialogTitle d "Carta Regolamento"
+                                , afkModalBar model.afkLeft
                                 , case r.stage of
                                     Pick ->
                                         let
@@ -1274,9 +1416,10 @@ promptOverlay model m =
                                                             button
                                                                 [ Attr.type_ "button"
                                                                 , Attr.class "bk"
+                                                                , Attr.attribute "aria-label" (Ui.regBackLabel idx)
                                                                 , Events.onClick (PickTarget idx)
                                                                 ]
-                                                                []
+                                                                [ small [] [ text (String.fromInt (idx + 1)) ] ]
                                                         )
                                                 )
                                             ]
@@ -1286,14 +1429,16 @@ promptOverlay model m =
                                             [ p [] [ text "Scegli quale carta giocare" ]
                                             , div [ Attr.class "pick" ]
                                                 (List.indexedMap
-                                                    (\idx d ->
+                                                    (\idx drawn ->
                                                         button
                                                             [ Attr.type_ "button"
                                                             , Attr.class "pk"
+                                                            , Attr.attribute "aria-label"
+                                                                ("Gioca carta da " ++ Session.seatName m drawn.from)
                                                             , Events.onClick (PlayDrawnCard idx)
                                                             ]
-                                                            [ viewCard d.card 0
-                                                            , small [] [ text (Session.seatName m d.from) ]
+                                                            [ viewCard drawn.card 0
+                                                            , small [] [ text (Session.seatName m drawn.from) ]
                                                             ]
                                                     )
                                                     r.drawn
@@ -1303,9 +1448,14 @@ promptOverlay model m =
                             ]
 
                     Swap sp ->
+                        let
+                            d =
+                                Ui.dialogSpec "prompt-swap-title"
+                        in
                         div [ Attr.class "ov" ]
-                            [ div [ Attr.class "modal" ]
-                                [ h2 [] [ text "Jack Rosso" ]
+                            [ div (dialogAttrs d)
+                                [ dialogTitle d "Jack Rosso"
+                                , afkModalBar model.afkLeft
                                 , p [] [ text "Tocca due mazzi per scambiarli, poi Fatto." ]
                                 , div [ Attr.class "sw" ]
                                     (List.map
@@ -1313,6 +1463,9 @@ promptOverlay model m =
                                             let
                                                 selected =
                                                     model.swapSel == Just j
+
+                                                nm =
+                                                    Session.seatName m j
 
                                                 count =
                                                     Match.seats m
@@ -1324,9 +1477,17 @@ promptOverlay model m =
                                             button
                                                 [ Attr.type_ "button"
                                                 , Attr.classList [ ( "swb", True ), ( "sel", selected ) ]
+                                                , Attr.attribute "aria-label" (Ui.swapDeckLabel nm)
+                                                , Attr.attribute "aria-pressed"
+                                                    (if selected then
+                                                        "true"
+
+                                                     else
+                                                        "false"
+                                                    )
                                                 , Events.onClick (SwapToggle j)
                                                 ]
-                                                [ span [] [ text (Session.seatName m j) ]
+                                                [ span [] [ text nm ]
                                                 , b [] [ text (String.fromInt count) ]
                                                 ]
                                         )
@@ -1339,9 +1500,14 @@ promptOverlay model m =
 
 pauseOverlay : Model -> Html Msg
 pauseOverlay model =
+    let
+        d =
+            Ui.dialogSpec "pause-title"
+    in
     div [ Attr.class "ov" ]
-        [ div [ Attr.class "modal" ]
-            [ h2 [] [ text "Pausa" ]
+        [ div (dialogAttrs d)
+            [ dialogTitle d "Pausa"
+            , afkModalBar model.afkLeft
             , p [] [ text "La pausa dura al massimo 10 secondi: poi si riparte." ]
             , speedSeg "Velocità della CPU" model.settings.speed SetSpeed
             , div [ Attr.class "opt" ]

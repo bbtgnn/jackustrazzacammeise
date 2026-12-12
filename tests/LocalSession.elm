@@ -15,6 +15,7 @@ tests =
         , scheduleGateTests
         , startMatchTests
         , formatTests
+        , afkCopyTests
         ]
 
 
@@ -146,6 +147,31 @@ formatTests =
         , test "claimBanner empty when calm play" <|
             \_ ->
                 Expect.equal "" (Session.claimBanner humanCpuMatch)
+        ]
+
+
+afkCopyTests : Test
+afkCopyTests =
+    describe "AFK copy / fraction (oracle parity)"
+        [ test "afkWaitLog names the waiting seat" <|
+            \_ ->
+                Expect.equal
+                    "Tu: 10 secondi finiti, scarto automatico."
+                    (Session.afkWaitLog "Tu")
+        , test "afkPromptLog names the choosing seat" <|
+            \_ ->
+                Expect.equal
+                    "Nico: 10 secondi finiti, scelta automatica."
+                    (Session.afkPromptLog "Nico")
+        , test "afkFraction is remaining/total clamped 0..1" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Expect.within (Expect.Absolute 0.001) 1 (Session.afkFraction 10000 10000)
+                    , \_ -> Expect.within (Expect.Absolute 0.001) 0.5 (Session.afkFraction 5000 10000)
+                    , \_ -> Expect.within (Expect.Absolute 0.001) 0 (Session.afkFraction 0 10000)
+                    , \_ -> Expect.within (Expect.Absolute 0.001) 0 (Session.afkFraction -100 10000)
+                    ]
+                    ()
         ]
 
 

@@ -1,5 +1,8 @@
 module Local.Session exposing
     ( StartConfig
+    , afkFraction
+    , afkPromptLog
+    , afkWaitLog
     , canSchedule
     , claimBanner
     , delayMs
@@ -147,6 +150,31 @@ seatName m i =
         |> List.head
         |> Maybe.map .name
         |> Maybe.withDefault ("#" ++ String.fromInt i)
+
+
+{-| Oracle wait AFK log: `"Name: 10 secondi finiti, scarto automatico."`
+-}
+afkWaitLog : String -> String
+afkWaitLog name =
+    name ++ ": 10 secondi finiti, scarto automatico."
+
+
+{-| Oracle prompt AFK log: `"Name: 10 secondi finiti, scelta automatica."`
+-}
+afkPromptLog : String -> String
+afkPromptLog name =
+    name ++ ": 10 secondi finiti, scelta automatica."
+
+
+{-| Remaining AFK fraction for countdown bars (`leftMs / totalMs`, clamped).
+-}
+afkFraction : Float -> Float -> Float
+afkFraction leftMs totalMs =
+    if totalMs <= 0 then
+        0
+
+    else
+        clamp 0 1 (leftMs / totalMs)
 
 
 promptSeat : Match -> Maybe Int
