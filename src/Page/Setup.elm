@@ -16,8 +16,8 @@ Online lobby lives on Page.Lobby — Gioca online requests enter Lobby.
 import Html exposing (Html, br, button, div, h1, h2, input, main_, p, section, span, text)
 import Html.Attributes as Attr
 import Html.Events as Events
-import Page.Table.Shared as Shared
 import Settings exposing (Settings, Speed)
+import Ui.Seg as Seg
 
 
 
@@ -181,20 +181,20 @@ view toMsg model =
                     [ text ("Da regolamento con " ++ String.fromInt n ++ " giocatori: " ++ String.fromInt band ++ " minuti.") ]
                 ]
             , h2 [] [ text "Opzioni" ]
-            , Shared.speedSeg "Velocità della CPU" s.speed (toMsg << SetSpeed)
-            , Shared.speedSeg "Velocità delle prese" s.tk (toMsg << SetTk)
+            , Seg.speedSeg "Velocità della CPU" s.speed (toMsg << SetSpeed)
+            , Seg.speedSeg "Velocità delle prese" s.tk (toMsg << SetTk)
             , div [ Attr.class "opt", Attr.id "autop" ]
                 [ span [] [ text "Il tuo scarto" ]
                 , div [ Attr.class "seg" ]
-                    [ Shared.segBool False "Tocchi tu" (not s.auto) (toMsg (SetAuto False))
-                    , Shared.segBool True "Automatico" s.auto (toMsg (SetAuto True))
+                    [ Seg.segBool False "Tocchi tu" (not s.auto) (toMsg (SetAuto False))
+                    , Seg.segBool True "Automatico" s.auto (toMsg (SetAuto True))
                     ]
                 ]
             , div [ Attr.class "opt" ]
                 [ span [] [ text "Suoni" ]
                 , div [ Attr.class "seg" ]
-                    [ Shared.segBool True "Sì" s.sound (toMsg (SetSound True))
-                    , Shared.segBool False "No" (not s.sound) (toMsg (SetSound False))
+                    [ Seg.segBool True "Sì" s.sound (toMsg (SetSound True))
+                    , Seg.segBool False "No" (not s.sound) (toMsg (SetSound False))
                     ]
                 ]
             , button [ Attr.type_ "button", Attr.id "go", Attr.class "big", Events.onClick (toMsg StartMatch) ] [ text "Si gioca!" ]

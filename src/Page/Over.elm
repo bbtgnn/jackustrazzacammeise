@@ -36,8 +36,8 @@ import Page.Setup as Setup
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
-import Page.Table.Shared as Shared
 import Settings exposing (Speed)
+import Ui.FxView as FxView
 
 
 
@@ -265,7 +265,7 @@ viewMatch cfg state =
             }
     in
     main_ [ Attr.class "shell" ]
-        [ Shared.fxOverlays fxChrome cfg.motionMsg
+        [ FxView.fxOverlays fxChrome cfg.motionMsg
         , div [ Attr.class "ov" ]
             [ div
                 (Attr.class "modal"
@@ -377,7 +377,7 @@ viewGuest cfg guestResult =
             }
     in
     main_ [ Attr.class "shell" ]
-        [ Shared.fxOverlays fxChrome cfg.motionMsg
+        [ FxView.fxOverlays fxChrome cfg.motionMsg
         , div [ Attr.class "ov" ]
             [ div
                 (Attr.class "modal"

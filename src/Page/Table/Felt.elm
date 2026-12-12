@@ -22,9 +22,11 @@ import Html.Attributes as Attr
 import Html.Events as Events
 import Online.Guest as Guest
 import Online.Protocol as Protocol
-import Page.Table.Shared as Shared
 import Settings exposing (Settings, Speed)
+import Ui.Countdown as Countdown
 import Ui.Dialog as Dialog
+import Ui.FxView as FxView
+import Ui.Seg as Seg
 
 
 
@@ -805,7 +807,7 @@ view cfg state =
 
             Nothing ->
                 text ""
-        , Shared.fxOverlays fxChrome cfg.motionMsg
+        , FxView.fxOverlays fxChrome cfg.motionMsg
         , viewPrompt cfg state
         , viewPause cfg state
         ]
@@ -858,7 +860,7 @@ viewAct cfg state =
         , span [ Attr.id "ac", Attr.class "acn" ] [ text state.actCount ]
         , span [ Attr.id "acb" ]
             [ if state.actShowAfk then
-                Shared.afkCountdownBar state.afkLeft
+                Countdown.afkCountdownBar state.afkLeft
 
               else
                 text ""
@@ -912,7 +914,7 @@ viewSeatChip cfg n me afkLeft i seat =
             , span [ Attr.class "ct" ] [ text seat.countLabel ]
             , span [ Attr.class "cdw" ]
                 [ if seat.showAfk then
-                    Shared.afkCountdownBar afkLeft
+                    Countdown.afkCountdownBar afkLeft
 
                   else
                     text ""
@@ -933,10 +935,10 @@ viewPrompt cfg state =
                     Dialog.dialogSpec "prompt-rg-title"
             in
             div [ Attr.class "ov" ]
-                [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                    [ Shared.dialogTitle d "Carta Regolamento"
+                [ div (Dialog.dialogAttrs cfg.motion cfg.motionMsg d)
+                    [ Dialog.dialogTitle d "Carta Regolamento"
                     , if spec.showAfk then
-                        Shared.afkModalBar state.afkLeft
+                        Countdown.afkModalBar state.afkLeft
 
                       else
                         text ""
@@ -966,10 +968,10 @@ viewPrompt cfg state =
                     Dialog.dialogSpec "prompt-rg-title"
             in
             div [ Attr.class "ov" ]
-                [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                    [ Shared.dialogTitle d "Carta Regolamento"
+                [ div (Dialog.dialogAttrs cfg.motion cfg.motionMsg d)
+                    [ Dialog.dialogTitle d "Carta Regolamento"
                     , if spec.showAfk then
-                        Shared.afkModalBar state.afkLeft
+                        Countdown.afkModalBar state.afkLeft
 
                       else
                         text ""
@@ -1000,10 +1002,10 @@ viewPrompt cfg state =
                     Dialog.dialogSpec "prompt-swap-title"
             in
             div [ Attr.class "ov" ]
-                [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                    [ Shared.dialogTitle d "Jack Rosso"
+                [ div (Dialog.dialogAttrs cfg.motion cfg.motionMsg d)
+                    [ Dialog.dialogTitle d "Jack Rosso"
                     , if spec.showAfk then
-                        Shared.afkModalBar state.afkLeft
+                        Countdown.afkModalBar state.afkLeft
 
                       else
                         text ""
@@ -1056,16 +1058,16 @@ viewPause cfg state =
                     Dialog.dialogSpec "pause-title"
             in
             div [ Attr.class "ov" ]
-                [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                    [ Shared.dialogTitle d "Pausa"
-                    , Shared.afkModalBar state.afkLeft
+                [ div (Dialog.dialogAttrs cfg.motion cfg.motionMsg d)
+                    [ Dialog.dialogTitle d "Pausa"
+                    , Countdown.afkModalBar state.afkLeft
                     , p [] [ text "La pausa dura al massimo 10 secondi: poi si riparte." ]
-                    , Shared.speedSeg "Velocità della CPU" cfg.settings.speed cfg.setSpeed
+                    , Seg.speedSeg "Velocità della CPU" cfg.settings.speed cfg.setSpeed
                     , div [ Attr.class "opt" ]
                         [ span [] [ text "Autoplay" ]
                         , div [ Attr.class "seg" ]
-                            [ Shared.segBool False "Tocchi tu" (not cfg.settings.auto) (cfg.setAuto False)
-                            , Shared.segBool True "Automatico" cfg.settings.auto (cfg.setAuto True)
+                            [ Seg.segBool False "Tocchi tu" (not cfg.settings.auto) (cfg.setAuto False)
+                            , Seg.segBool True "Automatico" cfg.settings.auto (cfg.setAuto True)
                             ]
                         ]
                     , div [ Attr.class "row" ]
@@ -1091,8 +1093,8 @@ viewPause cfg state =
                     Dialog.dialogSpec "pause-title"
             in
             div [ Attr.class "ov" ]
-                [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                    [ Shared.dialogTitle d "Pausa"
+                [ div (Dialog.dialogAttrs cfg.motion cfg.motionMsg d)
+                    [ Dialog.dialogTitle d "Pausa"
                     , p [] [ text g.message ]
                     , if g.canResume then
                         button
@@ -1113,15 +1115,15 @@ viewPause cfg state =
                     Dialog.dialogSpec "pause-title"
             in
             div [ Attr.class "ov" ]
-                [ div (Shared.dialogAttrs cfg.motion cfg.motionMsg d)
-                    [ Shared.dialogTitle d "Menu"
+                [ div (Dialog.dialogAttrs cfg.motion cfg.motionMsg d)
+                    [ Dialog.dialogTitle d "Menu"
                     , case g.autoplay of
                         Just au ->
                             div [ Attr.class "opt" ]
                                 [ span [] [ text "Autoplay" ]
                                 , div [ Attr.class "seg" ]
-                                    [ Shared.segBool False "Tocchi tu" (not au) (cfg.setAuto False)
-                                    , Shared.segBool True "Automatico" au (cfg.setAuto True)
+                                    [ Seg.segBool False "Tocchi tu" (not au) (cfg.setAuto False)
+                                    , Seg.segBool True "Automatico" au (cfg.setAuto True)
                                     ]
                                 ]
 
@@ -1164,7 +1166,7 @@ viewPause cfg state =
 -- CARDS / FLY (felt-local; was Shared)
 
 
-takeFlyNodes : Shared.FxChrome -> Int -> Int -> List (Html msg)
+takeFlyNodes : FxView.FxChrome -> Int -> Int -> List (Html msg)
 takeFlyNodes chrome n me =
     case chrome.fxOverlay.take of
         Nothing ->

@@ -4,9 +4,8 @@ module App.Env exposing (Env, init)
 -}
 
 import Anim.Engine.Transition as Transition
-import Anim.Property.Opacity as Opacity
-import Anim.Property.Scale as Scale
 import Settings exposing (Settings)
+import Ui.Motion as Motion
 
 
 type alias Env =
@@ -22,13 +21,5 @@ init reducedMotion =
     { settings = Settings.defaults
     , seed = 1
     , reducedMotion = reducedMotion
-    , motion =
-        Transition.init
-            [ Opacity.init "toast" 0
-            , Opacity.init "shout" 0
-            , Opacity.init "modal" 1
-            , Scale.init "toast" 1
-            , Scale.init "shout" 1
-            , Scale.init "modal" 1
-            ]
+    , motion = Motion.init
     }

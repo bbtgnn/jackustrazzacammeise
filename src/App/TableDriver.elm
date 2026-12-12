@@ -34,9 +34,9 @@ import Page.Over as Over
 import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
-import Page.Table.Shared as Shared
 import Ports
 import Settings exposing (Speed)
+import Ui.Motion as Motion
 
 
 localConfig : Root -> LocalTable.Config
@@ -211,14 +211,14 @@ applyGuest model prev guest1 cmd toMsg =
             model.env.motion
                 |> (\ms ->
                         if overlay.toast /= Nothing && overlay.toast /= prevOverlay.toast then
-                            Shared.bumpToast ms
+                            Motion.bumpToast ms
 
                         else
                             ms
                    )
                 |> (\ms ->
                         if overlay.shout /= Nothing && overlay.shout /= prevOverlay.shout then
-                            Shared.bumpShout ms
+                            Motion.bumpShout ms
 
                         else
                             ms
@@ -234,7 +234,7 @@ applyGuest model prev guest1 cmd toMsg =
                                         False
                         in
                         if over && not prevOver then
-                            Shared.bumpModal ms
+                            Motion.bumpModal ms
 
                         else
                             ms
@@ -245,7 +245,7 @@ applyGuest model prev guest1 cmd toMsg =
                                 Maybe.map .menuOpen prev |> Maybe.withDefault False
                         in
                         if guest1.menuOpen && not wasOpen then
-                            Shared.bumpModal ms
+                            Motion.bumpModal ms
 
                         else
                             ms
@@ -301,28 +301,28 @@ bumpMotion env prev prevMatch match overlay menuOpen over =
             env.motion
                 |> (\ms ->
                         if overlay.toast /= Nothing && overlay.toast /= prevOverlay.toast then
-                            Shared.bumpToast ms
+                            Motion.bumpToast ms
 
                         else
                             ms
                    )
                 |> (\ms ->
                         if overlay.shout /= Nothing && overlay.shout /= prevOverlay.shout then
-                            Shared.bumpShout ms
+                            Motion.bumpShout ms
 
                         else
                             ms
                    )
                 |> (\ms ->
                         if promptAppeared || justFinished then
-                            Shared.bumpModal ms
+                            Motion.bumpModal ms
 
                         else
                             ms
                    )
                 |> (\ms ->
                         if menuOpen && not wasOpen then
-                            Shared.bumpModal ms
+                            Motion.bumpModal ms
 
                         else
                             ms
