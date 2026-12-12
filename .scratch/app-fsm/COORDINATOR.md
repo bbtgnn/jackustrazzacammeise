@@ -18,8 +18,8 @@
 | 01-app-fsm | done | `7e112e3` | `.scratch/app-fsm/01-app-fsm/PLAN.md` | landed |
 | 02-local-table-module | done | `da7a3f1` | `.scratch/app-fsm/02-local-table-module/PLAN.md` | landed |
 | 03-online-table-module | done | `9588b69` | `.scratch/app-fsm/03-online-table-module/PLAN.md` | landed |
-| 04-main-thin-views | open | — | — | blocked by 02+03 |
-| 05-peer-thin | open | — | — | blocked by 04 |
+| 04-main-thin-views | done | `5056480` | `.scratch/app-fsm/04-main-thin-views/PLAN.md` | landed |
+| 05-peer-thin | open | — | — | next after 04 |
 | 06-match-internal-fsm | open | — | — | after 05 preferred |
 
 ## Landed
@@ -27,6 +27,7 @@
 - **01-app-fsm** — `7e112e3` (2026-12-12): `src/App.elm` + Main wire; 174 tests. Via [Tier-2 01-app-fsm](d0e5ee9c-ce2b-4f19-bf29-000b708cf0d8).
 - **02-local-table-module** — `da7a3f1` (2026-12-12): `Local.Table` begin/update + Effects; Main forwards local play; 187 tests; tip re-verified. Via [Tier-2 02-local-table](697cb614-a8cb-4be3-9912-e0f081d21155).
 - **03-online-table-module** — `9588b69` (2026-12-12): `Online.HostTable` / `Online.GuestTable` begin/update + Effects; Main maps Broadcast/EmitAct; 204 tests. Via tier-2.
+- **04-main-thin-views** — `5056480` (2026-12-12): `View.Setup` / `View.Table` / `View.GuestTable` / `View.Over` / `View.Shared`; Main 4030→2422 LOC; 204 tests · build green. Not pushed.
 
 ## Decisions
 

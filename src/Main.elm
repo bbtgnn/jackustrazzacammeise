@@ -7,11 +7,8 @@ import App
 import Browser
 import Browser.Dom as Dom
 import Browser.Events
-import Domain
-import Domain.Match as Match exposing (Action(..), Answer(..), Phase(..), Prompt(..), RegStage(..))
-import Html exposing (Html, Attribute, b, br, button, div, h1, h2, header, input, li, main_, ol, p, section, small, span, text)
-import Html.Attributes as Attr
-import Html.Events as Events
+import Domain.Match as Match exposing (Answer(..))
+import Html exposing (Html, text)
 import Json.Decode as Decode
 import Local.Fx as Fx
 import Local.Session as Session
@@ -28,6 +25,10 @@ import Ports
 import Process
 import Task
 import Time
+import View.GuestTable as GuestTableView
+import View.Over as Over
+import View.Setup as Setup
+import View.Table as TableView
 
 
 
@@ -1988,175 +1989,6 @@ resetJoin model status =
     )
 
 
-viewOnlinePanel : Model -> Html Msg
-viewOnlinePanel model =
-    let
-        inLobby =
-            Conn.isLobby model.connection || Conn.isJoining model.connection
-
-        lobbyPeers =
-            Conn.peers model.connection
-                |> List.filter (\p -> String.trim p.name /= "")
-                |> List.sortBy
-                    (\p ->
-                        ( if p.role == Just "host" then
-                            0
-
-                          else
-                            1
-                        , p.t
-                        )
-                    )
-
-        codeLabel =
-            Maybe.withDefault model.onlineCode (Conn.code model.connection)
-                |> String.toUpper
-
-        isHost =
-            Conn.role model.connection == Just Host
-    in
-    if Conn.isHostGone model.connection then
-        div [ Attr.class "opt", Attr.id "onlinep" ]
-            [ h2 [] [ text "Tavolo chiuso" ]
-            , p [ Attr.class "warn" ] [ text model.onlineStatus ]
-            , button [ Attr.type_ "button", Attr.class "ghost", Events.onClick LeaveTable ] [ text "Torna al setup" ]
-            ]
-
-    else if inLobby then
-        div [ Attr.class "opt", Attr.id "lobby" ]
-            [ h2 []
-                [ text "Tavolo "
-                , span [ Attr.class "code" ] [ text codeLabel ]
-                ]
-            , p [ Attr.class "note", Attr.id "lnote" ]
-                [ text
-                    (if isHost then
-                        "Dai questo codice agli amici: lo scrivono in \"Gioca online\" e toccano Entra."
-
-                     else
-                        "Sei al tavolo. Aspetta che il banco inizi la partita."
-                    )
-                ]
-            , Html.ul [ Attr.id "lpl", Attr.class "lpl" ]
-                (if List.isEmpty lobbyPeers then
-                    [ li [] [ text "Collegamento…" ] ]
-
-                 else
-                    List.map lobbyPeerRow lobbyPeers
-                )
-            , p [ Attr.class "warn", Attr.id "lwait" ]
-                [ text
-                    (if Conn.isJoining model.connection then
-                        model.onlineStatus
-
-                     else
-                        ""
-                    )
-                ]
-            , if isHost && Conn.isLobby model.connection then
-                div [ Attr.id "lhost", Attr.class "opt" ]
-                    [ div [ Attr.class "stp" ]
-                        [ button
-                            [ Attr.type_ "button"
-                            , Attr.id "cm"
-                            , Attr.attribute "aria-label" "Meno CPU"
-                            , Events.onClick DecOnlineCpu
-                            ]
-                            [ text "−" ]
-                        , Html.node "output" [ Attr.id "cn" ] [ text (String.fromInt model.host.cpuFill) ]
-                        , button
-                            [ Attr.type_ "button"
-                            , Attr.id "cp"
-                            , Attr.attribute "aria-label" "Più CPU"
-                            , Events.onClick IncOnlineCpu
-                            ]
-                            [ text "+" ]
-                        ]
-                    , p [ Attr.class "note" ] [ text "CPU di riempimento al tavolo." ]
-                    , button
-                        [ Attr.type_ "button"
-                        , Attr.id "lstart"
-                        , Attr.class "big"
-                        , Attr.disabled (List.length lobbyPeers + model.host.cpuFill < 2)
-                        , Events.onClick StartOnlineMatch
-                        ]
-                        [ text "Si gioca!" ]
-                    ]
-
-              else
-                text ""
-            , button [ Attr.type_ "button", Attr.id "lleave", Attr.class "ghost", Events.onClick LeaveTable ] [ text "Esci dal tavolo" ]
-            ]
-
-    else
-        div [ Attr.class "opt", Attr.id "onlinep" ]
-            [ h2 [] [ text "Gioca online" ]
-            , p [ Attr.class "note" ]
-                [ text "Ognuno gioca dal suo telefono. Chi crea il tavolo fa da banco: tiene la partita e deve restare con la pagina aperta fino alla fine." ]
-            , Html.label [ Attr.class "opt" ]
-                [ span [] [ text "Il tuo nome" ]
-                , input
-                    [ Attr.id "oname"
-                    , Attr.class "tx"
-                    , Attr.type_ "text"
-                    , Attr.maxlength 12
-                    , Attr.attribute "autocomplete" "nickname"
-                    , Attr.value model.settings.oname
-                    , Events.onInput OnlineNameInput
-                    ]
-                    []
-                ]
-            , button
-                [ Attr.type_ "button"
-                , Attr.id "create"
-                , Attr.class "big"
-                , Events.onClick CreateTable
-                ]
-                [ text "Crea un tavolo" ]
-            , span [ Attr.class "note" ] [ text "Oppure entra al tavolo di un amico:" ]
-            , div [ Attr.class "join" ]
-                [ input
-                    [ Attr.id "ocode"
-                    , Attr.class "tx"
-                    , Attr.type_ "text"
-                    , Attr.maxlength 4
-                    , Attr.placeholder "CODICE"
-                    , Attr.attribute "aria-label" "Codice del tavolo"
-                    , Attr.attribute "autocapitalize" "characters"
-                    , Attr.attribute "autocomplete" "off"
-                    , Attr.value model.onlineCode
-                    , Events.onInput OnlineCodeInput
-                    ]
-                    []
-                , button
-                    [ Attr.type_ "button"
-                    , Attr.id "join"
-                    , Attr.class "big alt"
-                    , Events.onClick JoinTable
-                    ]
-                    [ text "Entra" ]
-                ]
-            , p [ Attr.class "warn", Attr.id "ostat" ] [ text model.onlineStatus ]
-            ]
-
-
-lobbyPeerRow : Conn.PeerInfo -> Html Msg
-lobbyPeerRow p =
-    li []
-        [ text (String.left 12 p.name)
-        , if p.role == Just "host" then
-            Html.em [] [ text " banco" ]
-
-          else
-            text ""
-        , if p.sameTab then
-            Html.em [ Attr.class "y" ] [ text " tu" ]
-
-          else
-            text ""
-        ]
-
-
 persist : Model -> ( Model, Cmd Msg )
 persist model =
     ( model, Ports.settingsSave (Settings.encode model.settings) )
@@ -2235,16 +2067,6 @@ defaultMin n =
     else
         15
 
-
-seatIsCpu : Match.Match -> Int -> Bool
-seatIsCpu m i =
-    Match.seats m
-        |> List.drop i
-        |> List.head
-        |> Maybe.map .cpu
-        |> Maybe.withDefault True
-
-
 pushLog : String -> List String -> List String
 pushLog line log =
     List.take 30 (line :: log)
@@ -2258,69 +2080,6 @@ focusId id =
 withFocus : String -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
 withFocus id ( model, cmd ) =
     ( model, Cmd.batch [ cmd, focusId id ] )
-
-
-dialogAttrs : Model -> Ui.DialogSpec -> List (Attribute Msg)
-dialogAttrs model d =
-    [ Attr.class "modal"
-    , Attr.attribute "role" d.role
-    , Attr.attribute "aria-modal" d.ariaModal
-    , Attr.attribute "aria-labelledby" d.ariaLabelledby
-    ]
-        ++ Transition.attributes "modal" model.motion
-        ++ Transition.events MotionMsg
-
-
-dialogTitle : Ui.DialogSpec -> String -> Html Msg
-dialogTitle d label =
-    h2 [ Attr.id d.ariaLabelledby, Attr.tabindex -1 ] [ text label ]
-
-
-afkCountdownBar : Maybe Float -> Html Msg
-afkCountdownBar afkLeft =
-    case afkLeft of
-        Nothing ->
-            text ""
-
-        Just left ->
-            let
-                f =
-                    Session.afkFraction left (toFloat Match.afkMs)
-            in
-            b
-                [ Attr.class "tb"
-                , Attr.attribute "aria-hidden" "true"
-                , Attr.style "transform" ("scaleX(" ++ String.fromFloat f ++ ")")
-                ]
-                []
-
-
-afkModalBar : Maybe Float -> Html Msg
-afkModalBar afkLeft =
-    case afkLeft of
-        Nothing ->
-            text ""
-
-        Just _ ->
-            div [ Attr.class "mtb" ] [ afkCountdownBar afkLeft ]
-
-
-afkSeatIndex : Model -> Match.Match -> Maybe Int
-afkSeatIndex model m =
-    case model.afkLeft of
-        Nothing ->
-            Nothing
-
-        Just _ ->
-            if model.paused then
-                Nothing
-
-            else if Match.isWaiting m then
-                Just (Match.nextSeat m)
-
-            else
-                Session.promptSeat m
-
 
 
 -- SUBSCRIPTIONS
@@ -2349,710 +2108,187 @@ subscriptions model =
 -- VIEW
 
 
-view : Model -> Html Msg
-view model =
-    if App.isSetup model.app then
-        viewSetup model
+setupMode : Mode -> Setup.Mode
+setupMode mode =
+    case mode of
+        Local ->
+            Setup.Local
 
-    else if App.isTable model.app then
-        if isOnlineGuest model then
-            case App.snapshot model.app of
-                Just snap ->
-                    viewGuestTable model snap
+        Online ->
+            Setup.Online
 
-                Nothing ->
-                    viewSetup model
 
-        else
-            viewTable model
+fromSetupMode : Setup.Mode -> Mode
+fromSetupMode mode =
+    case mode of
+        Setup.Local ->
+            Local
 
-    else if isOnlineGuest model then
-        viewGuestOver model
+        Setup.Online ->
+            Online
+
+
+setupConfig : Setup.Config Msg
+setupConfig =
+    { setMode = \m -> SetMode (fromSetupMode m)
+    , incPlayers = IncPlayers
+    , decPlayers = DecPlayers
+    , nameInput = NameInput
+    , toggleCpu = ToggleCpu
+    , setSpeed = SetSpeed
+    , setTk = SetTk
+    , setAuto = SetAuto
+    , setSound = SetSound
+    , incMin = IncMin
+    , decMin = DecMin
+    , startMatch = StartMatch
+    , onlineNameInput = OnlineNameInput
+    , onlineCodeInput = OnlineCodeInput
+    , createTable = CreateTable
+    , joinTable = JoinTable
+    , leaveTable = LeaveTable
+    , incOnlineCpu = IncOnlineCpu
+    , decOnlineCpu = DecOnlineCpu
+    , startOnlineMatch = StartOnlineMatch
+    }
+
+
+setupState : Model -> Setup.State
+setupState model =
+    { mode = setupMode model.mode
+    , settings = model.settings
+    , onlineCode = model.onlineCode
+    , onlineStatus = model.onlineStatus
+    , connection = model.connection
+    , hostCpuFill = model.host.cpuFill
+    }
+
+
+tableRole : Model -> TableView.Role
+tableRole model =
+    if isOnlineHost model then
+        TableView.Host
 
     else
-        viewOver model
-
-
-viewSetup : Model -> Html Msg
-viewSetup model =
-    let
-        s =
-            model.settings
-
-        n =
-            List.length s.players
-
-        band =
-            defaultMin n
-
-        mins =
-            Maybe.withDefault band s.min
-    in
-    main_ [ Attr.id "setup", Attr.class "shell", Attr.attribute "aria-label" Domain.brand ]
-        [ section [ Attr.class "hero" ]
-            [ div [ Attr.class "fan", Attr.attribute "aria-hidden" "true" ]
-                [ div [ Attr.class "card jk" ] [ text "JOLLY" ]
-                , div [ Attr.class "card red" ] [ text "J♦" ]
-                , div [ Attr.class "card rg" ] [ text "§" ]
-                ]
-            , h1 []
-                [ text "Jack U'Strazze"
-                , br [] []
-                , text "Cammeise"
-                ]
-            , p [ Attr.class "lead" ]
-                [ text "Da 2 a 10 giocatori, due mazzi da Scala 40 con i jolly e le carte regolamento. Giochi contro la CPU, passandovi il telefono oppure online, ognuno dal suo." ]
-            ]
-        , section [ Attr.class "panel" ]
-            [ div [ Attr.class "seg mode", Attr.id "mode" ]
-                [ modeButton Local "Su questo telefono" (model.mode == Local)
-                , modeButton Online "Gioca online" (model.mode == Online)
-                ]
-            , case model.mode of
-                Local ->
-                    div [ Attr.class "opt", Attr.id "localp" ]
-                        [ h2 [] [ text "Giocatori" ]
-                        , div [ Attr.class "stp" ]
-                            [ button [ Attr.type_ "button", Attr.attribute "aria-label" "Meno giocatori", Events.onClick DecPlayers ] [ text "−" ]
-                            , Html.node "output" [ Attr.id "np" ] [ text (String.fromInt n) ]
-                            , button [ Attr.type_ "button", Attr.attribute "aria-label" "Più giocatori", Events.onClick IncPlayers ] [ text "+" ]
-                            ]
-                        , div [ Attr.id "plist", Attr.class "opt" ]
-                            (List.indexedMap playerRow s.players)
-                        , p [ Attr.class "note" ]
-                            [ text "Tocca CPU o Umano per decidere chi gioca davvero. Con più umani vi passate il telefono." ]
-                        ]
-
-                Online ->
-                    viewOnlinePanel model
-            , div [ Attr.id "timerp", Attr.class "opt" ]
-                [ h2 [] [ text "Timer" ]
-                , div [ Attr.class "stp" ]
-                    [ button [ Attr.type_ "button", Attr.attribute "aria-label" "Meno minuti", Events.onClick DecMin ] [ text "−" ]
-                    , Html.node "output" [ Attr.id "tmin" ] [ text (String.fromInt mins ++ " min") ]
-                    , button [ Attr.type_ "button", Attr.attribute "aria-label" "Più minuti", Events.onClick IncMin ] [ text "+" ]
-                    ]
-                , p [ Attr.class "note", Attr.id "tnote" ]
-                    [ text ("Da regolamento con " ++ String.fromInt n ++ " giocatori: " ++ String.fromInt band ++ " minuti.") ]
-                ]
-            , h2 [] [ text "Opzioni" ]
-            , speedSeg "Velocità della CPU" s.speed SetSpeed
-            , speedSeg "Velocità delle prese" s.tk SetTk
-            , div [ Attr.class "opt", Attr.id "autop" ]
-                [ span [] [ text "Il tuo scarto" ]
-                , div [ Attr.class "seg" ]
-                    [ segBool False "Tocchi tu" (not s.auto) (SetAuto False)
-                    , segBool True "Automatico" s.auto (SetAuto True)
-                    ]
-                ]
-            , div [ Attr.class "opt" ]
-                [ span [] [ text "Suoni" ]
-                , div [ Attr.class "seg" ]
-                    [ segBool True "Sì" s.sound (SetSound True)
-                    , segBool False "No" (not s.sound) (SetSound False)
-                    ]
-                ]
-            , if model.mode == Local then
-                button [ Attr.type_ "button", Attr.id "go", Attr.class "big", Events.onClick StartMatch ] [ text "Si gioca!" ]
-
-              else
-                text ""
-            ]
-        ]
-
-
-playerRow : Int -> Settings.PlayerSetup -> Html Msg
-playerRow i p =
-    div [ Attr.class "prow" ]
-        [ input
-            [ Attr.class "tx"
-            , Attr.type_ "text"
-            , Attr.value p.name
-            , Attr.maxlength 12
-            , Attr.attribute "aria-label" ("Nome giocatore " ++ String.fromInt (i + 1))
-            , Events.onInput (NameInput i)
-            ]
-            []
-        , button
-            [ Attr.type_ "button"
-            , Attr.classList [ ( "tog", True ), ( "on", not p.cpu ) ]
-            , Events.onClick (ToggleCpu i)
-            ]
-            [ text
-                (if p.cpu then
-                    "CPU"
-
-                 else
-                    "Umano"
-                )
-            ]
-        ]
-
-
-modeButton : Mode -> String -> Bool -> Html Msg
-modeButton mode label pressed =
-    button
-        [ Attr.type_ "button"
-        , Attr.attribute "aria-pressed"
-            (if pressed then
-                "true"
-
-             else
-                "false"
-            )
-        , Events.onClick (SetMode mode)
-        ]
-        [ text label ]
-
-
-speedSeg : String -> Speed -> (Speed -> Msg) -> Html Msg
-speedSeg title current toMsg =
-    div [ Attr.class "opt" ]
-        [ span [] [ text title ]
-        , div [ Attr.class "seg" ]
-            [ segSpeed Slow "Lenta" current toMsg
-            , segSpeed Norm "Normale" current toMsg
-            , segSpeed Fast "Veloce" current toMsg
-            ]
-        ]
-
-
-segSpeed : Speed -> String -> Speed -> (Speed -> Msg) -> Html Msg
-segSpeed v label current toMsg =
-    button
-        [ Attr.type_ "button"
-        , Attr.attribute "aria-pressed"
-            (if v == current then
-                "true"
-
-             else
-                "false"
-            )
-        , Events.onClick (toMsg v)
-        ]
-        [ text label ]
-
-
-segBool : Bool -> String -> Bool -> Msg -> Html Msg
-segBool _ label pressed msg =
-    button
-        [ Attr.type_ "button"
-        , Attr.attribute "aria-pressed"
-            (if pressed then
-                "true"
-
-             else
-                "false"
-            )
-        , Events.onClick msg
-        ]
-        [ text label ]
-
-
-viewGuestTable : Model -> Protocol.Snapshot -> Html Msg
-viewGuestTable model snap =
-    let
-        meId =
-            Maybe.withDefault "" (Conn.me model.connection)
-
-        n =
-            List.length snap.pl
-
-        me =
-            Guest.mySeat meId snap |> Maybe.withDefault 0
-
-        myWait =
-            snap.w >= 0 && Guest.mine meId snap.w snap
-
-        displayTl =
-            model.guest.displayTl
-
-        codeLabel =
-            Maybe.withDefault model.onlineCode (Conn.code model.connection)
-                |> String.toUpper
-
-        peersN =
-            List.length (Conn.peers model.connection)
-    in
-    main_ [ Attr.id "game", Attr.class "shell game" ]
-        [ header [ Attr.class "top" ]
-            [ div [ Attr.class "tbox" ]
-                [ span
-                    [ Attr.id "tm"
-                    , Attr.classList [ ( "low", displayTl <= 30 && not snap.ov ) ]
-                    ]
-                    [ text
-                        (if snap.ph == "timer" || snap.te then
-                            "0:00"
-
-                         else
-                            Session.formatTimer (floor displayTl)
-                        )
-                    ]
-                , small [ Attr.id "tx" ]
-                    [ text (String.fromInt snap.x ++ " da scartare") ]
-                ]
-            , button [ Attr.type_ "button", Attr.id "pause", Attr.class "ic", Attr.attribute "aria-label" "Pausa e menu", Events.onClick PauseMenu ] [ text "II" ]
-            ]
-        , div [ Attr.id "felt", Attr.class "felt" ]
-            (List.indexedMap (guestSeatChip model n me meId snap) snap.pl
-                ++ [ div [ Attr.class "mid" ]
-                        [ div [ Attr.id "pile", Attr.class "pile" ]
-                            (if List.isEmpty snap.top then
-                                [ div [ Attr.class "empty" ] [ text "mazzo\nvuoto" ] ]
-
-                             else
-                                List.indexedMap (\i c -> viewCardArr model.slapId c i) snap.top
-                            )
-                        , div [ Attr.id "cnt", Attr.class "cnt" ]
-                            [ text
-                                (String.fromInt snap.cn
-                                    ++ (if snap.cn == 1 then
-                                            " carta al centro"
-
-                                        else
-                                            " carte al centro"
-                                       )
-                                    ++ (if snap.bu > 0 then
-                                            " · " ++ String.fromInt snap.bu ++ " bruciate"
-
-                                        else
-                                            ""
-                                       )
-                                )
-                            ]
-                        ]
-                   ]
-                ++ takeFlyNodes model n me
-            )
-        , div
-            [ Attr.id "claim"
-            , Attr.classList [ ( "claim", True ), ( "hot", snap.hot ) ]
-            ]
-            [ text snap.cl ]
-        , ol [ Attr.id "log", Attr.class "log" ]
-            (List.map (\line -> li [] [ text line ]) snap.lg)
-        , button
-            [ Attr.type_ "button"
-            , Attr.id "act"
-            , Attr.class "act"
-            , Attr.disabled (not myWait || snap.pa || model.menuOpen)
-            , Events.onClick HumanTap
-            ]
-            [ span [ Attr.class "back" ] []
-            , span [ Attr.class "al" ]
-                [ b [ Attr.id "aw" ]
-                    [ text
-                        (if myWait then
-                            "Tocca a te!"
-
-                         else if snap.ov then
-                            "Partita finita"
-
-                         else if snap.ph == "timer" then
-                            "Scarto del timer"
-
-                         else if snap.ph == "jack" then
-                            "Scarti del Jack Rosso"
-
-                         else
-                            case List.drop snap.tu snap.pl |> List.head of
-                                Just p ->
-                                    "Turno di " ++ p.n
-
-                                Nothing ->
-                                    ""
-                        )
-                    ]
-                , small [ Attr.id "as" ]
-                    [ text
-                        (if myWait then
-                            if String.isEmpty snap.ws then
-                                "Tocca per scartare"
-
-                            else
-                                snap.ws
-
-                         else if snap.pa then
-                            "In pausa"
-
-                         else if snap.md then
-                            "Si aspetta una scelta…"
-
-                         else
-                            case List.drop snap.tu snap.pl |> List.head of
-                                Just p ->
-                                    if p.cpu then
-                                        "Gioca la CPU…"
-
-                                    else if snap.w >= 0 then
-                                        "Aspettiamo che scarti…"
-
-                                    else
-                                        ""
-
-                                Nothing ->
-                                    ""
-                        )
-                    ]
-                ]
-            , span [ Attr.id "ac", Attr.class "acn" ]
-                [ text
-                    (case List.drop (if myWait then snap.w else snap.tu) snap.pl |> List.head of
-                        Just p ->
-                            if p.c >= 0 then
-                                String.fromInt p.c
-
-                            else
-                                ""
-
-                        Nothing ->
-                            ""
-                    )
-                ]
-            , span [ Attr.id "acb" ] [ text "" ]
-            ]
-        , p [ Attr.id "net", Attr.class "note" ]
-            [ text
-                ("Online · tavolo "
-                    ++ codeLabel
-                    ++ " · "
-                    ++ String.fromInt peersN
-                    ++ (if peersN == 1 then
-                            " collegato"
-
-                        else
-                            " collegati"
-                       )
-                    ++ (if Guest.mySeat meId snap == Nothing then
-                            " · stai guardando"
-
-                        else
-                            ""
-                       )
-                )
-            ]
-        , fxOverlays model
-        , guestPromptOverlay model meId snap
-        , if snap.pa && not model.menuOpen then
-            guestPauseOverlay model meId snap
-
-          else
-            text ""
-        , if model.menuOpen then
-            guestMenuOverlay model meId snap
-
-          else
-            text ""
-        ]
-
-
-guestSeatChip : Model -> Int -> Int -> String -> Protocol.Snapshot -> Int -> Protocol.SeatView -> Html Msg
-guestSeatChip model n me meId snap i seat =
-    let
-        pos =
-            Fx.seatPct n me i
-
-        alive =
-            seat.c >= 0
-
-        layers =
-            if alive && seat.c > 0 then
-                min 12 (ceiling (toFloat seat.c / 4))
-
-            else
-                0
-
-        canTap =
-            snap.w == i && Guest.mine meId i snap && not snap.pa
-
-        takeHere =
-            case model.fxOverlay.take of
-                Just t ->
-                    t.owner == i
-
-                Nothing ->
-                    False
-
-        takeN =
-            case model.fxOverlay.take of
-                Just t ->
-                    t.n
-
-                Nothing ->
-                    0
-    in
-    div
-        ([ Attr.classList
-            [ ( "seat", True )
-            , ( "hum", not seat.cpu )
-            , ( "me", Guest.mine meId i snap )
-            , ( "turn", alive && i == snap.tu && not snap.ov )
-            , ( "out", not alive )
-            , ( "mine", canTap )
-            , ( "got", takeHere )
-            ]
-         , Attr.attribute "data-seat" (String.fromInt i)
-         , Attr.style "left" (String.fromFloat pos.x ++ "%")
-         , Attr.style "top" (String.fromFloat pos.y ++ "%")
-         ]
-            ++ (if canTap then
-                    [ Events.onClick HumanTap ]
-
-                else
-                    []
-               )
-        )
-        [ div
-            [ Attr.classList
-                [ ( "dk", True )
-                , ( "none", layers == 0 )
-                ]
-            ]
-            (List.range 0 (layers - 1)
-                |> List.map (\k -> Html.node "i" [ Attr.style "--k" (String.fromInt k) ] [])
-            )
-        , if takeHere then
-            span [ Attr.class "fl" ] [ text ("+" ++ String.fromInt takeN) ]
-
-          else
-            text ""
-        , div [ Attr.class "np" ]
-            [ span [ Attr.class "nm" ] [ text seat.n ]
-            , span [ Attr.class "ct" ]
-                [ text
-                    (if alive then
-                        String.fromInt seat.c
-
-                     else
-                        "fuori"
-                    )
-                ]
-            , span [ Attr.class "cdw" ] [ text "" ]
-            ]
-        ]
-
-
-viewCardArr : Maybe Int -> Protocol.CardArr -> Int -> Html Msg
-viewCardArr slapId c i =
-    viewCard slapId { id = c.id, rank = c.r, suit = c.suit, special = c.sp } i
-
-
-guestPromptOverlay : Model -> String -> Protocol.Snapshot -> Html Msg
-guestPromptOverlay model meId snap =
-    case snap.pr of
-        Nothing ->
-            text ""
-
-        Just pr ->
-            let
-                seat =
-                    case pr of
-                        Protocol.PromptReg r ->
-                            r.seat
-
-                        Protocol.PromptSwap s ->
-                            s.seat
-            in
-            if not (Guest.mine meId seat snap) || snap.pa || model.menuOpen then
-                text ""
-
-            else
-                case pr of
-                    Protocol.PromptReg r ->
-                        let
-                            d =
-                                Ui.dialogSpec "prompt-rg-title"
-                        in
-                        div [ Attr.class "ov" ]
-                            [ div (dialogAttrs model d)
-                                [ dialogTitle d "Carta Regolamento"
-                                , case r.stage of
-                                    "pick" ->
-                                        div []
-                                            [ p []
-                                                [ text
-                                                    ("Pesca da "
-                                                        ++ Maybe.withDefault "?" r.tn
-                                                        ++ (case r.left of
-                                                                Just left ->
-                                                                    " (" ++ String.fromInt left ++ " rimaste)"
-
-                                                                Nothing ->
-                                                                    ""
-                                                           )
-                                                    )
-                                                ]
-                                            , div [ Attr.class "backs" ]
-                                                (List.range 0 (Maybe.withDefault 0 r.tc - 1)
-                                                    |> List.map
-                                                        (\idx ->
-                                                            button
-                                                                [ Attr.type_ "button"
-                                                                , Attr.class "bk"
-                                                                , Attr.attribute "aria-label" (Ui.regBackLabel idx)
-                                                                , Events.onClick (PickTarget idx)
-                                                                ]
-                                                                [ small [] [ text (String.fromInt (idx + 1)) ] ]
-                                                        )
-                                                )
-                                            ]
-
-                                    _ ->
-                                        div []
-                                            [ p [] [ text "Scegli quale carta giocare" ]
-                                            , div [ Attr.class "pick" ]
-                                                (List.indexedMap
-                                                    (\idx ( card, from ) ->
-                                                        button
-                                                            [ Attr.type_ "button"
-                                                            , Attr.class "pk"
-                                                            , Attr.attribute "aria-label" ("Gioca carta da " ++ from)
-                                                            , Events.onClick (PlayDrawnCard idx)
-                                                            ]
-                                                            [ viewCardArr Nothing card 0
-                                                            , small [] [ text from ]
-                                                            ]
-                                                    )
-                                                    r.cards
-                                                )
-                                            ]
-                                ]
-                            ]
-
-                    Protocol.PromptSwap sp ->
-                        let
-                            d =
-                                Ui.dialogSpec "prompt-swap-title"
-                        in
-                        div [ Attr.class "ov" ]
-                            [ div (dialogAttrs model d)
-                                [ dialogTitle d "Jack Rosso"
-                                , p [] [ text "Tocca due mazzi per scambiarli, poi Fatto." ]
-                                , div [ Attr.class "sw" ]
-                                    (List.map
-                                        (\j ->
-                                            let
-                                                selected =
-                                                    model.swapSel == Just j
-
-                                                nm =
-                                                    List.drop j snap.pl
-                                                        |> List.head
-                                                        |> Maybe.map .n
-                                                        |> Maybe.withDefault "?"
-
-                                                count =
-                                                    List.drop j snap.pl
-                                                        |> List.head
-                                                        |> Maybe.map .c
-                                                        |> Maybe.withDefault 0
-                                            in
-                                            button
-                                                [ Attr.type_ "button"
-                                                , Attr.classList [ ( "swb", True ), ( "sel", selected ) ]
-                                                , Attr.attribute "aria-label" (Ui.swapDeckLabel nm)
-                                                , Attr.attribute "aria-pressed"
-                                                    (if selected then
-                                                        "true"
-
-                                                     else
-                                                        "false"
-                                                    )
-                                                , Events.onClick (SwapToggle j)
-                                                ]
-                                                [ span [] [ text nm ]
-                                                , b [] [ text (String.fromInt count) ]
-                                                ]
-                                        )
-                                        sp.el
-                                    )
-                                , button [ Attr.type_ "button", Attr.class "big", Events.onClick SwapFinish ] [ text "Fatto" ]
-                                ]
-                            ]
-
-
-guestPauseOverlay : Model -> String -> Protocol.Snapshot -> Html Msg
-guestPauseOverlay model meId snap =
-    let
-        d =
-            Ui.dialogSpec "pause-title"
-
-        minePz =
-            snap.pi >= 0 && Guest.mine meId snap.pi snap
-    in
-    div [ Attr.class "ov" ]
-        [ div (dialogAttrs model d)
-            [ dialogTitle d "Pausa"
-            , p []
-                [ text
-                    (if String.isEmpty snap.pz then
-                        "Partita in pausa. Si riparte da sola entro 10 secondi."
-
-                     else
-                        snap.pz ++ " ha messo in pausa. Si riparte da sola entro 10 secondi."
-                    )
-                ]
-            , if minePz then
-                button [ Attr.type_ "button", Attr.class "big", Events.onClick Resume ] [ text "Riprendi" ]
-
-              else
-                text ""
-            ]
-        ]
-
-
-guestMenuOverlay : Model -> String -> Protocol.Snapshot -> Html Msg
-guestMenuOverlay model meId snap =
-    let
-        d =
-            Ui.dialogSpec "pause-title"
-
-        my =
-            Guest.mySeat meId snap
-
-        au =
-            case my of
-                Just i ->
-                    List.drop i snap.pl |> List.head |> Maybe.map .au |> Maybe.withDefault False
-
-                Nothing ->
-                    False
-    in
-    div [ Attr.class "ov" ]
-        [ div (dialogAttrs model d)
-            [ dialogTitle d "Menu"
-            , case my of
-                Just _ ->
-                    div [ Attr.class "opt" ]
-                        [ span [] [ text "Autoplay" ]
-                        , div [ Attr.class "seg" ]
-                            [ segBool False "Tocchi tu" (not au) (SetAuto False)
-                            , segBool True "Automatico" au (SetAuto True)
-                            ]
-                        ]
-
-                Nothing ->
-                    text ""
-            , p [] [ text "La pausa dura al massimo 10 secondi. Se esci dal tavolo, al tuo posto gioca la CPU." ]
-            , div [ Attr.class "row" ]
-                ((case my of
-                    Just _ ->
-                        [ button [ Attr.type_ "button", Attr.class "big alt", Events.onClick GuestRequestPause ] [ text "Pausa" ] ]
-
-                    Nothing ->
-                        []
-                 )
-                    ++ [ button [ Attr.type_ "button", Attr.class "big", Events.onClick GuestDismissMenu ] [ text "Resta" ]
-                       , button [ Attr.type_ "button", Attr.class "ghost", Events.onClick LeaveTable ] [ text "Esci dal tavolo" ]
-                       ]
-                )
-            ]
-        ]
-
-
-viewGuestOver : Model -> Html Msg
-viewGuestOver model =
+        TableView.Local
+
+
+tableChrome : Model -> TableView.Chrome
+tableChrome model =
+    { paused = model.paused
+    , menuOpen = model.menuOpen
+    , tLeft = model.tLeft
+    , afkLeft = model.afkLeft
+    , slapId = model.slapId
+    , log = model.log
+    , swapSel = model.swapSel
+    , fxOverlay = model.fxOverlay
+    , motion = model.motion
+    , reducedMotion = model.reducedMotion
+    , settings = model.settings
+    , role = tableRole model
+    , mode = setupMode model.mode
+    }
+
+
+tableConfig : Model -> TableView.Config Msg
+tableConfig model =
+    { humanTap = HumanTap
+    , pauseMenu = PauseMenu
+    , resume = Resume
+    , quitOrLeave =
+        if model.mode == Online then
+            LeaveTable
+
+        else
+            QuitToSetup
+    , pickTarget = PickTarget
+    , playDrawn = PlayDrawnCard
+    , swapToggle = SwapToggle
+    , swapFinish = SwapFinish
+    , setSpeed = SetSpeed
+    , setAuto = SetAuto
+    , motionMsg = MotionMsg
+    , seatIsAuto = seatIsAuto model
+    }
+
+
+guestTableConfig : GuestTableView.Config Msg
+guestTableConfig =
+    { humanTap = HumanTap
+    , pauseMenu = PauseMenu
+    , resume = Resume
+    , leaveTable = LeaveTable
+    , pickTarget = PickTarget
+    , playDrawn = PlayDrawnCard
+    , swapToggle = SwapToggle
+    , swapFinish = SwapFinish
+    , setAuto = SetAuto
+    , guestRequestPause = GuestRequestPause
+    , guestDismissMenu = GuestDismissMenu
+    , motionMsg = MotionMsg
+    }
+
+
+guestTableState : Model -> Protocol.Snapshot -> GuestTableView.State
+guestTableState model snap =
+    { snap = snap
+    , chrome =
+        { displayTl = model.guest.displayTl
+        , paused = model.paused
+        , menuOpen = model.menuOpen
+        , slapId = model.slapId
+        , swapSel = model.swapSel
+        , fxOverlay = model.fxOverlay
+        , motion = model.motion
+        , reducedMotion = model.reducedMotion
+        , settings = model.settings
+        , winnerName = model.winnerName
+        }
+    , conn =
+        { me = Conn.me model.connection
+        , code = Conn.code model.connection
+        , peersN = List.length (Conn.peers model.connection)
+        , onlineCode = model.onlineCode
+        }
+    }
+
+
+overMatchConfig : Model -> Over.MatchConfig Msg
+overMatchConfig model =
+    { rematch = RematchOnline
+    , quitOrLeave =
+        if model.mode == Online then
+            LeaveTable
+
+        else
+            QuitToSetup
+    , motionMsg = MotionMsg
+    }
+
+
+overMatchState : Model -> Over.MatchState
+overMatchState model =
+    { winnerName = model.winnerName
+    , match = App.match model.app
+    , isHost = isOnlineHost model
+    , mode = setupMode model.mode
+    , fxOverlay = model.fxOverlay
+    , motion = model.motion
+    , reducedMotion = model.reducedMotion
+    , settingsTk = model.settings.tk
+    }
+
+
+overGuestConfig : Over.GuestConfig Msg
+overGuestConfig =
+    { leaveTable = LeaveTable
+    , motionMsg = MotionMsg
+    }
+
+
+overGuestState : Model -> Over.GuestState
+overGuestState model =
     let
         snap =
             case App.snapshot model.app of
@@ -3101,888 +2337,44 @@ viewGuestOver model =
                 Nothing ->
                     ""
     in
-    main_ [ Attr.class "shell" ]
-        [ fxOverlays model
-        , div [ Attr.class "ov" ]
-            [ div
-                (Attr.class "modal"
-                    :: Transition.attributes "modal" model.motion
-                    ++ Transition.events MotionMsg
-                )
-                [ h2 [] [ text ("Vince " ++ w ++ "!") ]
-                , p [] [ text "Ha stracciato la camicia a tutti." ]
-                , ol [ Attr.class "rank" ]
-                    (List.map (\n -> li [] [ text n ]) rank)
-                , if String.isEmpty st then
+    { winner = w
+    , rank = rank
+    , st = st
+    , fxOverlay = model.fxOverlay
+    , motion = model.motion
+    , reducedMotion = model.reducedMotion
+    , settingsTk = model.settings.tk
+    }
+
+
+view : Model -> Html Msg
+view model =
+    if App.isSetup model.app then
+        Setup.view setupConfig (setupState model)
+
+    else if App.isTable model.app then
+        if isOnlineGuest model then
+            case App.snapshot model.app of
+                Just snap ->
+                    GuestTableView.view guestTableConfig (guestTableState model snap)
+
+                Nothing ->
+                    Setup.view setupConfig (setupState model)
+
+        else
+            case App.match model.app of
+                Just m ->
+                    TableView.view (tableConfig model) { match = m, chrome = tableChrome model }
+
+                Nothing ->
                     text ""
 
-                  else
-                    p [ Attr.class "st" ] [ text st ]
-                , p [ Attr.class "st" ] [ text "Se il banco fa la rivincita, la partita riparte da sola." ]
-                , button [ Attr.type_ "button", Attr.class "ghost", Events.onClick LeaveTable ] [ text "Esci dal tavolo" ]
-                ]
-            ]
-        ]
-
-
-viewTable : Model -> Html Msg
-viewTable model =
-    case App.match model.app of
-        Nothing ->
-            text ""
-
-        Just m ->
-            let
-                seats =
-                    Match.seats m
-
-                n =
-                    List.length seats
-
-                me =
-                    seats
-                        |> List.indexedMap Tuple.pair
-                        |> List.filter (\( _, s ) -> not s.cpu)
-                        |> List.head
-                        |> Maybe.map Tuple.first
-                        |> Maybe.withDefault 0
-
-                turn =
-                    Match.nextSeat m
-
-                waiting =
-                    Match.isWaiting m
-
-                claim =
-                    Session.claimBanner m
-
-                hot =
-                    claim /= ""
-
-                pile =
-                    Match.center m
-
-                topCards =
-                    List.reverse (List.take 5 (List.reverse pile))
-            in
-            main_ [ Attr.id "game", Attr.class "shell game" ]
-                [ header [ Attr.class "top" ]
-                    [ div [ Attr.class "tbox" ]
-                        [ span
-                            [ Attr.id "tm"
-                            , Attr.classList [ ( "low", model.tLeft <= 30 && not (Match.timerExpired m) ) ]
-                            ]
-                            [ text
-                                (if Match.phase m == Match.Timer || Match.timerExpired m then
-                                    "0:00"
-
-                                 else
-                                    Session.formatTimer (floor model.tLeft)
-                                )
-                            ]
-                        , small [ Attr.id "tx" ]
-                            [ text (String.fromInt (Match.discardX m) ++ " da scartare") ]
-                        ]
-                    , button [ Attr.type_ "button", Attr.id "pause", Attr.class "ic", Attr.attribute "aria-label" "Pausa e menu", Events.onClick PauseMenu ] [ text "II" ]
-                    ]
-                , div [ Attr.id "felt", Attr.class "felt" ]
-                    (List.indexedMap (seatChip model n me turn m) seats
-                        ++ [ div [ Attr.class "mid" ]
-                                [ div [ Attr.id "pile", Attr.class "pile" ]
-                                    (if List.isEmpty topCards then
-                                        [ div [ Attr.class "empty" ] [ text "mazzo\nvuoto" ] ]
-
-                                     else
-                                        List.indexedMap (\i c -> viewCard model.slapId c i) topCards
-                                    )
-                                , div [ Attr.id "cnt", Attr.class "cnt" ]
-                                    [ text
-                                        (String.fromInt (List.length pile)
-                                            ++ (if List.length pile == 1 then
-                                                    " carta al centro"
-
-                                                else
-                                                    " carte al centro"
-                                               )
-                                            ++ (if Match.burned m > 0 then
-                                                    " · " ++ String.fromInt (Match.burned m) ++ " bruciate"
-
-                                                else
-                                                    ""
-                                               )
-                                        )
-                                    ]
-                                ]
-                           ]
-                        ++ takeFlyNodes model n me
-                    )
-                , div
-                    [ Attr.id "claim"
-                    , Attr.classList [ ( "claim", True ), ( "hot", hot ) ]
-                    ]
-                    [ text claim ]
-                , ol [ Attr.id "log", Attr.class "log" ]
-                    (List.map (\line -> li [] [ text line ]) model.log)
-                , button
-                    [ Attr.type_ "button"
-                    , Attr.id "act"
-                    , Attr.class "act"
-                    , Attr.disabled (not waiting || model.paused)
-                    , Events.onClick HumanTap
-                    ]
-                    [ span [ Attr.class "back" ] []
-                    , span [ Attr.class "al" ]
-                        [ b [ Attr.id "aw" ] [ text (actTitle m waiting) ]
-                        , small [ Attr.id "as" ]
-                            [ text
-                                (if waiting then
-                                    "Tocca per scartare"
-
-                                 else if model.paused then
-                                    "In pausa"
-
-                                 else
-                                    actSubtitle m
-                                )
-                            ]
-                        ]
-                    , span [ Attr.id "ac", Attr.class "acn" ]
-                        [ text
-                            (seats
-                                |> List.drop turn
-                                |> List.head
-                                |> Maybe.map (\s -> String.fromInt (List.length s.deck))
-                                |> Maybe.withDefault ""
-                            )
-                        ]
-                    , span [ Attr.id "acb" ]
-                        [ if waiting && not model.paused then
-                            afkCountdownBar model.afkLeft
-
-                          else
-                            text ""
-                        ]
-                    ]
-                , fxOverlays model
-                , promptOverlay model m
-                , if model.menuOpen then
-                    pauseOverlay model
-
-                  else
-                    text ""
-                ]
-
-
-actTitle : Match.Match -> Bool -> String
-actTitle m waiting =
-    if Match.isOver m then
-        "Partita finita"
-
-    else if waiting then
-        "Tocca a " ++ Session.seatName m (Match.nextSeat m)
+    else if isOnlineGuest model then
+        Over.viewGuest overGuestConfig (overGuestState model)
 
     else
-        case Match.phase m of
-            Match.Timer ->
-                "Scarto del timer"
+        Over.viewMatch (overMatchConfig model) (overMatchState model)
 
-            Match.Jack ->
-                "Scarti del Jack Rosso"
-
-            Match.Play ->
-                "Turno di " ++ Session.seatName m (Match.nextSeat m)
-
-
-actSubtitle : Match.Match -> String
-actSubtitle m =
-    let
-        i =
-            Match.nextSeat m
-
-        cpu =
-            seatIsCpu m i
-    in
-    if Match.prompt m /= Nothing then
-        "Si aspetta una scelta…"
-
-    else if cpu then
-        "Gioca la CPU…"
-
-    else
-        "Aspettiamo che scarti…"
-
-
-seatChip : Model -> Int -> Int -> Int -> Match.Match -> Int -> Match.Seat -> Html Msg
-seatChip model n me turn m i seat =
-    let
-        pos =
-            Fx.seatPct n me i
-
-        alive =
-            seat.alive
-
-        layers =
-            if alive && List.length seat.deck > 0 then
-                min 12 (ceiling (toFloat (List.length seat.deck) / 4))
-
-            else
-                0
-
-        canTap =
-            Match.isWaiting m && i == turn && not seat.cpu
-
-        showAfk =
-            afkSeatIndex model m == Just i
-
-        takeHere =
-            case model.fxOverlay.take of
-                Just t ->
-                    t.owner == i
-
-                Nothing ->
-                    False
-
-        takeN =
-            case model.fxOverlay.take of
-                Just t ->
-                    t.n
-
-                Nothing ->
-                    0
-    in
-    div
-        ([ Attr.classList
-            [ ( "seat", True )
-            , ( "hum", not seat.cpu )
-            , ( "turn", alive && i == turn && not (Match.isOver m) )
-            , ( "out", not alive )
-            , ( "mine", canTap )
-            , ( "got", takeHere )
-            ]
-         , Attr.attribute "data-seat" (String.fromInt i)
-         , Attr.style "left" (String.fromFloat pos.x ++ "%")
-         , Attr.style "top" (String.fromFloat pos.y ++ "%")
-         ]
-            ++ (if canTap then
-                    [ Events.onClick HumanTap ]
-
-                else
-                    []
-               )
-        )
-        [ div
-            [ Attr.classList
-                [ ( "dk", True )
-                , ( "none", layers == 0 )
-                ]
-            ]
-            (List.range 0 (layers - 1)
-                |> List.map (\k -> Html.node "i" [ Attr.style "--k" (String.fromInt k) ] [])
-            )
-        , if takeHere then
-            span [ Attr.class "fl" ] [ text ("+" ++ String.fromInt takeN) ]
-
-          else
-            text ""
-        , div [ Attr.class "np" ]
-            [ span [ Attr.class "nm" ] [ text seat.name ]
-            , span [ Attr.class "ct" ]
-                [ text
-                    (if alive then
-                        String.fromInt (List.length seat.deck)
-
-                     else
-                        "fuori"
-                    )
-                ]
-            , span [ Attr.class "cdw" ]
-                [ if showAfk then
-                    afkCountdownBar model.afkLeft
-
-                  else
-                    text ""
-                ]
-            ]
-        ]
-
-
-viewCard : Maybe Int -> Match.Card -> Int -> Html Msg
-viewCard slapId c i =
-    let
-        red =
-            c.suit == "♥" || c.suit == "♦"
-
-        slap =
-            slapId == Just c.id
-
-        cls =
-            String.join " "
-                [ "card"
-                , "slot"
-                , if c.rank == "JK" then
-                    "jk"
-
-                  else if c.rank == "RG" then
-                    "rg"
-
-                  else if red then
-                    "red"
-
-                  else
-                    ""
-                , if c.special then
-                    "sp"
-
-                  else
-                    ""
-                , if slap then
-                    "in"
-
-                  else
-                    ""
-                ]
-
-        label =
-            if c.rank == "JK" then
-                "JOLLY"
-
-            else if c.rank == "RG" then
-                "§"
-
-            else
-                c.rank ++ c.suit
-    in
-    div
-        [ Attr.class cls
-        , Attr.style "--o" (String.fromInt i)
-        , Attr.style "--r" (String.fromInt (modBy 11 (i * 3) - 5) ++ "deg")
-        ]
-        [ text label ]
-
-
-promptOverlay : Model -> Match.Match -> Html Msg
-promptOverlay model m =
-    case Match.prompt m of
-        Nothing ->
-            text ""
-
-        Just prompt ->
-            let
-                seat =
-                    Maybe.withDefault -1 (Session.promptSeat m)
-
-                human =
-                    not (seatIsCpu m seat) && not (seatIsAuto model seat)
-            in
-            if not human || model.paused then
-                text ""
-
-            else
-                case prompt of
-                    Regolamento r ->
-                        let
-                            d =
-                                Ui.dialogSpec "prompt-rg-title"
-                        in
-                        div [ Attr.class "ov" ]
-                            [ div (dialogAttrs model d)
-                                [ dialogTitle d "Carta Regolamento"
-                                , afkModalBar model.afkLeft
-                                , case r.stage of
-                                    Pick ->
-                                        let
-                                            t =
-                                                List.drop r.ti r.targets |> List.head |> Maybe.withDefault -1
-
-                                            deckLen =
-                                                Match.seats m
-                                                    |> List.drop t
-                                                    |> List.head
-                                                    |> Maybe.map (\s -> List.length s.deck)
-                                                    |> Maybe.withDefault 0
-                                        in
-                                        div []
-                                            [ p []
-                                                [ text
-                                                    ("Pesca da "
-                                                        ++ Session.seatName m t
-                                                        ++ " ("
-                                                        ++ String.fromInt r.left
-                                                        ++ " rimaste)"
-                                                    )
-                                                ]
-                                            , div [ Attr.class "backs" ]
-                                                (List.range 0 (deckLen - 1)
-                                                    |> List.map
-                                                        (\idx ->
-                                                            button
-                                                                [ Attr.type_ "button"
-                                                                , Attr.class "bk"
-                                                                , Attr.attribute "aria-label" (Ui.regBackLabel idx)
-                                                                , Events.onClick (PickTarget idx)
-                                                                ]
-                                                                [ small [] [ text (String.fromInt (idx + 1)) ] ]
-                                                        )
-                                                )
-                                            ]
-
-                                    RegPlay ->
-                                        div []
-                                            [ p [] [ text "Scegli quale carta giocare" ]
-                                            , div [ Attr.class "pick" ]
-                                                (List.indexedMap
-                                                    (\idx drawn ->
-                                                        button
-                                                            [ Attr.type_ "button"
-                                                            , Attr.class "pk"
-                                                            , Attr.attribute "aria-label"
-                                                                ("Gioca carta da " ++ Session.seatName m drawn.from)
-                                                            , Events.onClick (PlayDrawnCard idx)
-                                                            ]
-                                                             [ viewCard Nothing drawn.card 0
-                                                             , small [] [ text (Session.seatName m drawn.from) ]
-                                                             ]
-                                                    )
-                                                    r.drawn
-                                                )
-                                            ]
-                                ]
-                            ]
-
-                    Swap sp ->
-                        let
-                            d =
-                                Ui.dialogSpec "prompt-swap-title"
-                        in
-                        div [ Attr.class "ov" ]
-                            [ div (dialogAttrs model d)
-                                [ dialogTitle d "Jack Rosso"
-                                , afkModalBar model.afkLeft
-                                , p [] [ text "Tocca due mazzi per scambiarli, poi Fatto." ]
-                                , div [ Attr.class "sw" ]
-                                    (List.map
-                                        (\j ->
-                                            let
-                                                selected =
-                                                    model.swapSel == Just j
-
-                                                nm =
-                                                    Session.seatName m j
-
-                                                count =
-                                                    Match.seats m
-                                                        |> List.drop j
-                                                        |> List.head
-                                                        |> Maybe.map (\s -> List.length s.deck)
-                                                        |> Maybe.withDefault 0
-                                            in
-                                            button
-                                                [ Attr.type_ "button"
-                                                , Attr.classList [ ( "swb", True ), ( "sel", selected ) ]
-                                                , Attr.attribute "aria-label" (Ui.swapDeckLabel nm)
-                                                , Attr.attribute "aria-pressed"
-                                                    (if selected then
-                                                        "true"
-
-                                                     else
-                                                        "false"
-                                                    )
-                                                , Events.onClick (SwapToggle j)
-                                                ]
-                                                [ span [] [ text nm ]
-                                                , b [] [ text (String.fromInt count) ]
-                                                ]
-                                        )
-                                        sp.eligible
-                                    )
-                                , button [ Attr.type_ "button", Attr.class "big", Events.onClick SwapFinish ] [ text "Fatto" ]
-                                ]
-                            ]
-
-
-pauseOverlay : Model -> Html Msg
-pauseOverlay model =
-    let
-        d =
-            Ui.dialogSpec "pause-title"
-    in
-    div [ Attr.class "ov" ]
-        [ div (dialogAttrs model d)
-            [ dialogTitle d "Pausa"
-            , afkModalBar model.afkLeft
-            , p [] [ text "La pausa dura al massimo 10 secondi: poi si riparte." ]
-            , speedSeg "Velocità della CPU" model.settings.speed SetSpeed
-            , div [ Attr.class "opt" ]
-                [ span [] [ text "Autoplay" ]
-                , div [ Attr.class "seg" ]
-                    [ segBool False "Tocchi tu" (not model.settings.auto) (SetAuto False)
-                    , segBool True "Automatico" model.settings.auto (SetAuto True)
-                    ]
-                ]
-            , div [ Attr.class "row" ]
-                [ button [ Attr.type_ "button", Attr.class "big", Events.onClick Resume ] [ text "Riprendi" ]
-                , button
-                    [ Attr.type_ "button"
-                    , Attr.class "ghost"
-                    , Events.onClick
-                        (if model.mode == Online then
-                            LeaveTable
-
-                         else
-                            QuitToSetup
-                        )
-                    ]
-                    [ text "Esci dalla partita" ]
-                ]
-            ]
-        ]
-
-
-viewOver : Model -> Html Msg
-viewOver model =
-    let
-        w =
-            Maybe.withDefault "Nessuno" model.winnerName
-    in
-    main_ [ Attr.class "shell" ]
-        [ fxOverlays model
-        , div [ Attr.class "ov" ]
-            [ div
-                (Attr.class "modal"
-                    :: Transition.attributes "modal" model.motion
-                    ++ Transition.events MotionMsg
-                )
-                [ h2 [] [ text "Partita finita" ]
-                , p [] [ text ("Vince " ++ w ++ ".") ]
-                , ol [ Attr.class "rank" ]
-                    (case App.match model.app of
-                        Just m ->
-                            Match.seats m
-                                |> List.sortBy
-                                    (\s ->
-                                        if s.alive then
-                                            -99
-
-                                        else
-                                            -s.outOrder
-                                    )
-                                |> List.map (\s -> li [] [ text s.name ])
-
-                        Nothing ->
-                            []
-                    )
-                , if isOnlineHost model then
-                    button [ Attr.type_ "button", Attr.class "big", Attr.id "again", Events.onClick RematchOnline ] [ text "Ancora una" ]
-
-                  else
-                    text ""
-                , button
-                    [ Attr.type_ "button"
-                    , Attr.class "big"
-                    , Events.onClick
-                        (if model.mode == Online then
-                            LeaveTable
-
-                         else
-                            QuitToSetup
-                        )
-                    ]
-                    [ text
-                        (if model.mode == Online then
-                            "Esci dal tavolo"
-
-                         else
-                            "Torna al setup"
-                        )
-                    ]
-                ]
-            ]
-        ]
-
-
-fxOverlays : Model -> Html Msg
-fxOverlays model =
-    div []
-        [ case model.fxOverlay.toast of
-            Just t ->
-                div
-                    (Attr.classList [ ( "toast", True ), ( "on", True ) ]
-                        :: Attr.attribute "aria-live" "assertive"
-                        :: Transition.attributes "toast" model.motion
-                        ++ Transition.events MotionMsg
-                    )
-                    [ b [] (toastLetters t.big 35)
-                    , if String.isEmpty t.sub then
-                        text ""
-
-                      else
-                        Html.node "em" [] [ text t.sub ]
-                    ]
-
-            Nothing ->
-                text ""
-        , case model.fxOverlay.shout of
-            Just w ->
-                case shoutSpec w of
-                    Just ( label, cls ) ->
-                        div
-                            (Attr.class ("sh " ++ cls)
-                                :: Transition.attributes "shout" model.motion
-                                ++ Transition.events MotionMsg
-                            )
-                            [ div [ Attr.class "rays" ] []
-                            , div [ Attr.class "tx" ]
-                                (toastLetters label
-                                    (if cls == "c" then
-                                        24
-
-                                     else
-                                        60
-                                    )
-                                )
-                            ]
-
-                    Nothing ->
-                        text ""
-
-            Nothing ->
-                text ""
-        , case model.fxOverlay.jackpot of
-            Just lv ->
-                div
-                    [ Attr.classList
-                        [ ( "jp", True )
-                        , ( "gold", lv > 1 )
-                        ]
-                    ]
-                    (jackpotLetters
-                        (if lv > 1 then
-                            "MAZZETTO D'ORO!"
-
-                         else
-                            "BEL MAZZETTO!"
-                        )
-                        45
-                        (if lv > 1 then
-                            Just jackpotRainbow
-
-                         else
-                            Nothing
-                        )
-                    )
-
-            Nothing ->
-                text ""
-        , div [] (sparkNodes model)
-        ]
-
-
-sparkNodes : Model -> List (Html Msg)
-sparkNodes model =
-    let
-        fromJackpot =
-            case model.fxOverlay.jackpot of
-                Just lv ->
-                    if Fx.jackpotParticlesEnabled model.reducedMotion then
-                        Just (Fx.jackpotSparkSpec lv)
-
-                    else
-                        Nothing
-
-                Nothing ->
-                    Nothing
-
-        fromShout =
-            case model.fxOverlay.shout of
-                Just w ->
-                    if Fx.sparksEnabled model.reducedMotion then
-                        Fx.shoutSparkSpec w
-
-                    else
-                        Nothing
-
-                Nothing ->
-                    Nothing
-
-        spec =
-            case fromJackpot of
-                Just s ->
-                    Just s
-
-                Nothing ->
-                    fromShout
-    in
-    case spec of
-        Nothing ->
-            []
-
-        Just s ->
-            List.range 0 (s.n - 1)
-                |> List.map (sparkNode s.colors)
-
-
-sparkNode : List String -> Int -> Html Msg
-sparkNode colors k =
-    let
-        angle =
-            turns (toFloat k * 0.6180339887)
-
-        radius =
-            90 + toFloat (modBy 5 k) * 26
-
-        dx =
-            cos angle * radius
-
-        dy =
-            sin angle * radius * 0.7
-
-        dur =
-            700 + modBy 5 k * 100
-
-        rot =
-            modBy 200 (k * 37)
-
-        color =
-            case List.drop (modBy (max 1 (List.length colors)) k) colors of
-                c :: _ ->
-                    c
-
-                [] ->
-                    "#ffe066"
-
-        glyph =
-            if modBy 3 k == 0 then
-                "★"
-
-            else
-                "✦"
-    in
-    span
-        [ Attr.class "star"
-        , Attr.style "color" color
-        , Attr.style "font-size" (String.fromInt (10 + modBy 16 k) ++ "px")
-        , Attr.style "--dx" (String.fromFloat dx ++ "px")
-        , Attr.style "--dy" (String.fromFloat dy ++ "px")
-        , Attr.style "--dur" (String.fromInt dur ++ "ms")
-        , Attr.style "--rot" (String.fromInt rot ++ "deg")
-        ]
-        [ text glyph ]
-
-
-jackpotRainbow : List String
-jackpotRainbow =
-    [ "#ffe066", "#ff8a3d", "#ff5c8a", "#c77dff", "#4fc3ff", "#7ee081" ]
-
-
-jackpotLetters : String -> Int -> Maybe (List String) -> List (Html Msg)
-jackpotLetters s step colors =
-    String.toList s
-        |> List.indexedMap
-            (\k ch ->
-                if ch == ' ' then
-                    span [ Attr.class "sp" ] [ text " " ]
-
-                else
-                    let
-                        colorStyle =
-                            case colors of
-                                Just cols ->
-                                    case List.drop (modBy (max 1 (List.length cols)) k) cols of
-                                        c :: _ ->
-                                            [ Attr.style "color" c ]
-
-                                        [] ->
-                                            []
-
-                                Nothing ->
-                                    []
-                    in
-                    span
-                        ([ Attr.style "--d" (String.fromInt (k * step) ++ "ms")
-                         , Attr.style "--k" (String.fromInt k)
-                         ]
-                            ++ colorStyle
-                        )
-                        [ text (String.fromChar ch) ]
-            )
-
-
-takeFlyNodes : Model -> Int -> Int -> List (Html Msg)
-takeFlyNodes model n me =
-    case model.fxOverlay.take of
-        Nothing ->
-            []
-
-        Just t ->
-            if not (Fx.takeFlyEnabled model.reducedMotion) then
-                []
-
-            else
-                let
-                    target =
-                        Fx.seatPct n me t.owner
-
-                    flyMs =
-                        (Fx.tkMs model.settings.tk).fly
-
-                    count =
-                        min 8 (max 1 t.n)
-                in
-                List.range 0 (count - 1)
-                    |> List.map
-                        (\k ->
-                            div
-                                [ Attr.class "fly"
-                                , Attr.style "--tx" (String.fromFloat target.x ++ "%")
-                                , Attr.style "--ty" (String.fromFloat target.y ++ "%")
-                                , Attr.style "--fly" (String.fromInt flyMs ++ "ms")
-                                , Attr.style "--d"
-                                    (String.fromInt
-                                        (round (toFloat (count - 1 - k) * toFloat flyMs * 0.1))
-                                        ++ "ms"
-                                    )
-                                , Attr.style "--rot" (String.fromInt (18 + k * 6) ++ "deg")
-                                ]
-                                [ div [ Attr.class "dk" ]
-                                    [ Html.node "i" [ Attr.style "--k" "0" ] [] ]
-                                ]
-                        )
-
-
-toastLetters : String -> Int -> List (Html Msg)
-toastLetters s step =
-    String.toList s
-        |> List.indexedMap
-            (\k ch ->
-                if ch == ' ' then
-                    span [ Attr.class "sp" ] [ text " " ]
-
-                else
-                    span
-                        [ Attr.style "--d" (String.fromInt (k * step) ++ "ms")
-                        , Attr.style "--k" (String.fromInt k)
-                        ]
-                        [ text (String.fromChar ch) ]
-            )
-
-
-shoutSpec : String -> Maybe ( String, String )
-shoutSpec w =
-    case w of
-        "culo" ->
-            Just ( "PIGLIATO 'NTO CULU", "c" )
-
-        "papi" ->
-            Just ( "PAPI", "p" )
-
-        "mama" ->
-            Just ( "MAMACITA", "m" )
-
-        "dead" ->
-            Just ( "DEATH PEOPLE", "d" )
-
-        _ ->
-            Nothing
 
 
 animateToast : Transition.AnimState -> Transition.AnimState
