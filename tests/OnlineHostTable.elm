@@ -4,14 +4,15 @@ import Domain.Match as Match exposing (Answer(..), Phase(..), RegStage(..))
 import Expect
 import Local.Fx as Fx
 import Local.Settings as Settings
+import Online.Connection as Conn
 import Online.Host as Host
-import Online.HostTable as HostTable
+import Page.Table.Host as HostTable
 import Test exposing (Test, describe, test)
 
 
 tests : Test
 tests =
-    describe "Online.HostTable seam"
+    describe "Page.Table.Host seam"
         [ beginTests
         , scheduleTests
         , humanTapTests
@@ -28,21 +29,21 @@ beginTests =
         [ test "deals, schedules 900ms, and Broadcasts" <|
             \_ ->
                 let
-                    ( m, st, effects ) =
-                        HostTable.begin baseConfig baseDeal
+                    ( model, effects ) =
+                        HostTable.begin baseConfig baseDeal idleSession baseBindings 0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal 2 (List.length (Match.seats m))
-                    , \_ -> Expect.equal False st.paused
-                    , \_ -> Expect.equal Nothing st.afkLeft
-                    , \_ -> Expect.equal Nothing st.winnerName
-                    , \_ -> Expect.equal Fx.emptyOverlay st.fxOverlay
-                    , \_ -> Expect.equal (toFloat (Match.timerSet m)) st.tLeft
-                    , \_ -> Expect.equal (baseDeal.scheduleId + 1) st.scheduleId
-                    , \_ -> Expect.equal 0 st.seq
-                    , \_ -> Expect.equal 0 st.waitSeq
-                    , \_ -> Expect.equal [] st.fxq
-                    , \_ -> Expect.equal True (String.startsWith "e" st.episode)
+                    [ \_ -> Expect.equal 2 (List.length (Match.seats model.match))
+                    , \_ -> Expect.equal False model.paused
+                    , \_ -> Expect.equal Nothing model.afkLeft
+                    , \_ -> Expect.equal Nothing model.winnerName
+                    , \_ -> Expect.equal Fx.emptyOverlay model.fxOverlay
+                    , \_ -> Expect.equal (toFloat (Match.timerSet model.match)) model.tLeft
+                    , \_ -> Expect.equal (baseDeal.scheduleId + 1) model.scheduleId
+                    , \_ -> Expect.equal 0 model.seq
+                    , \_ -> Expect.equal 0 model.waitSeq
+                    , \_ -> Expect.equal [] model.fxq
+                    , \_ -> Expect.equal True (String.startsWith "e" model.episode)
                     , \_ ->
                         Expect.equal
                             [ HostTable.Schedule (baseDeal.scheduleId + 1) 900
@@ -60,14 +61,11 @@ scheduleTests =
         [ test "CPU seat Step advances, reschedules, Broadcasts" <|
             \_ ->
                 let
-                    m0 =
-                        cpuOnTurn
+                    model0 =
+                        playing cpuOnTurn 3
 
-                    st0 =
-                        { emptyPlaying | scheduleId = 3, tLeft = toFloat (Match.timerSet m0) }
-
-                    ( m1, st1, effects ) =
-                        HostTable.update (HostTable.Scheduled 3) baseConfig m0 st0
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Scheduled 3) baseConfig model0
 
                     hasSchedule =
                         List.any
@@ -85,29 +83,27 @@ scheduleTests =
                         List.member HostTable.Broadcast effects
                 in
                 Expect.all
-                    [ \_ -> Expect.notEqual (Match.center m0) (Match.center m1)
-                    , \_ -> Expect.equal 4 st1.scheduleId
+                    [ \_ -> Expect.notEqual (Match.center model0.match) (Match.center model1.match)
+                    , \_ -> Expect.equal 4 model1.scheduleId
                     , \_ -> Expect.equal True hasSchedule
                     , \_ -> Expect.equal True hasBroadcast
-                    , \_ -> Expect.equal Nothing st1.afkLeft
+                    , \_ -> Expect.equal Nothing model1.afkLeft
                     ]
                     ()
         , test "human seat without auto begins wait + waitSeq + Broadcast" <|
             \_ ->
                 let
-                    m0 =
-                        humanOnTurn
+                    model0 =
+                        playing humanOnTurn 2
+                            |> (\m -> { m | seq = 5 })
 
-                    st0 =
-                        { emptyPlaying | scheduleId = 2, tLeft = toFloat (Match.timerSet m0), seq = 5 }
-
-                    ( m1, st1, effects ) =
-                        HostTable.update (HostTable.Scheduled 2) baseConfig m0 st0
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Scheduled 2) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Match.isWaiting m1)
-                    , \_ -> Expect.equal (Just (toFloat Match.afkMs)) st1.afkLeft
-                    , \_ -> Expect.equal 6 st1.waitSeq
+                    [ \_ -> Expect.equal True (Match.isWaiting model1.match)
+                    , \_ -> Expect.equal (Just (toFloat Match.afkMs)) model1.afkLeft
+                    , \_ -> Expect.equal 6 model1.waitSeq
                     , \_ -> Expect.equal [ HostTable.Broadcast ] effects
                     ]
                     ()
@@ -120,18 +116,12 @@ humanTapTests =
         [ test "while waiting applies Step, schedules, Broadcasts" <|
             \_ ->
                 let
-                    m0 =
-                        Match.beginWait humanOnTurn
+                    model0 =
+                        playing (Match.beginWait humanOnTurn) 5
+                            |> (\m -> { m | afkLeft = Just (toFloat Match.afkMs) })
 
-                    st0 =
-                        { emptyPlaying
-                            | scheduleId = 5
-                            , tLeft = toFloat (Match.timerSet m0)
-                            , afkLeft = Just (toFloat Match.afkMs)
-                        }
-
-                    ( m1, st1, effects ) =
-                        HostTable.update HostTable.HumanTap baseConfig m0 st0
+                    ( model1, effects ) =
+                        HostTable.step HostTable.HumanTap baseConfig model0
 
                     hasSchedule =
                         List.any
@@ -146,8 +136,8 @@ humanTapTests =
                             effects
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False (Match.isWaiting m1)
-                    , \_ -> Expect.equal Nothing st1.afkLeft
+                    [ \_ -> Expect.equal False (Match.isWaiting model1.match)
+                    , \_ -> Expect.equal Nothing model1.afkLeft
                     , \_ -> Expect.equal True hasSchedule
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
                     ]
@@ -161,14 +151,11 @@ fxBroadcastTests =
         [ test "slap Step emits Media, Schedule, Broadcast and queues fxq" <|
             \_ ->
                 let
-                    m0 =
-                        cpuOnTurn
+                    model0 =
+                        playing cpuOnTurn 1
 
-                    st0 =
-                        { emptyPlaying | scheduleId = 1, tLeft = toFloat (Match.timerSet m0) }
-
-                    ( _, st1, effects ) =
-                        HostTable.update (HostTable.Scheduled 1) baseConfig m0 st0
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Scheduled 1) baseConfig model0
 
                     hasMedia =
                         List.any
@@ -185,8 +172,8 @@ fxBroadcastTests =
                 Expect.all
                     [ \_ -> Expect.equal True hasMedia
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
-                    , \_ -> Expect.equal False (List.isEmpty st1.fxq)
-                    , \_ -> Expect.equal 2 st1.scheduleId
+                    , \_ -> Expect.equal False (List.isEmpty model1.fxq)
+                    , \_ -> Expect.equal 2 model1.scheduleId
                     ]
                     ()
         ]
@@ -198,43 +185,35 @@ clockTests =
         [ test "timer expiry applies ExpireTimer, reschedules, Broadcasts" <|
             \_ ->
                 let
-                    m0 =
-                        humanOnTurn
+                    model0 =
+                        playing humanOnTurn 9
+                            |> (\m -> { m | tLeft = 0.05, afkLeft = Nothing })
 
-                    st0 =
-                        { emptyPlaying | scheduleId = 9, tLeft = 0.05, afkLeft = Nothing }
-
-                    ( m1, st1, effects ) =
-                        HostTable.update (HostTable.Clock 100) baseConfig m0 st0
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Clock 100) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (Match.timerExpired m1 || Match.phase m1 /= Match.Play)
-                    , \_ -> Expect.equal 0 st1.tLeft
+                    [ \_ -> Expect.equal True (Match.timerExpired model1.match || Match.phase model1.match /= Match.Play)
+                    , \_ -> Expect.equal 0 model1.tLeft
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
                     , \_ ->
                         Expect.equal True
-                            (List.any ((==) "Tempo scaduto!") st1.log)
+                            (List.any ((==) "Tempo scaduto!") model1.log)
                     ]
                     ()
         , test "AFK wait expiry auto-steps and Broadcasts" <|
             \_ ->
                 let
-                    m0 =
-                        Match.beginWait humanOnTurn
+                    model0 =
+                        playing (Match.beginWait humanOnTurn) 4
+                            |> (\m -> { m | afkLeft = Just 50 })
 
-                    st0 =
-                        { emptyPlaying
-                            | scheduleId = 4
-                            , tLeft = toFloat (Match.timerSet m0)
-                            , afkLeft = Just 50
-                        }
-
-                    ( m1, st1, effects ) =
-                        HostTable.update (HostTable.Clock 100) baseConfig m0 st0
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Clock 100) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False (Match.isWaiting m1)
-                    , \_ -> Expect.equal Nothing st1.afkLeft
+                    [ \_ -> Expect.equal False (Match.isWaiting model1.match)
+                    , \_ -> Expect.equal Nothing model1.afkLeft
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
                     ]
                     ()
@@ -247,43 +226,38 @@ answerResumeTests =
         [ test "Answer advances Reg pick, Broadcasts" <|
             \_ ->
                 let
-                    afterRg =
-                        humanRgPrompt
+                    model0 =
+                        playing humanRgPrompt 7
 
-                    st0 =
-                        { emptyPlaying | scheduleId = 7, tLeft = toFloat (Match.timerSet afterRg) }
-
-                    ( m1, st1, effects ) =
-                        HostTable.update (HostTable.Answer (PickFromTarget 0)) baseConfig afterRg st0
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Answer (PickFromTarget 0)) baseConfig model0
                 in
                 Expect.all
                     [ \_ ->
-                        case Match.prompt m1 of
+                        case Match.prompt model1.match of
                             Just (Match.Regolamento r) ->
                                 Expect.equal RegPlay r.stage
 
                             _ ->
                                 Expect.fail "expected RegPlay after pick"
-                    , \_ -> Expect.equal 8 st1.scheduleId
+                    , \_ -> Expect.equal 8 model1.scheduleId
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
                     ]
                     ()
         , test "Resume from pause schedules 300ms + Broadcast" <|
             \_ ->
                 let
-                    m0 =
-                        humanOnTurn
+                    model0 =
+                        playing humanOnTurn 11
+                            |> (\m -> { m | paused = True, pauseSeat = 0 })
 
-                    st0 =
-                        { emptyPlaying | paused = True, scheduleId = 11, pauseSeat = 0 }
-
-                    ( _, st1, effects ) =
-                        HostTable.update (HostTable.Resume False) baseConfig m0 st0
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Resume False) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False st1.paused
-                    , \_ -> Expect.equal -1 st1.pauseSeat
-                    , \_ -> Expect.equal 12 st1.scheduleId
+                    [ \_ -> Expect.equal False model1.paused
+                    , \_ -> Expect.equal -1 model1.pauseSeat
+                    , \_ -> Expect.equal 12 model1.scheduleId
                     , \_ ->
                         Expect.equal
                             [ HostTable.Schedule 12 300, HostTable.Broadcast ]
@@ -293,13 +267,13 @@ answerResumeTests =
         , test "Pause sets paused + AFK + Broadcast" <|
             \_ ->
                 let
-                    ( _, st1, effects ) =
-                        HostTable.update (HostTable.Pause { pauseSeat = 1 }) baseConfig humanOnTurn emptyPlaying
+                    ( model1, effects ) =
+                        HostTable.step (HostTable.Pause { pauseSeat = 1 }) baseConfig (playing humanOnTurn 1)
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True st1.paused
-                    , \_ -> Expect.equal 1 st1.pauseSeat
-                    , \_ -> Expect.equal (Just (toFloat Match.afkMs)) st1.afkLeft
+                    [ \_ -> Expect.equal True model1.paused
+                    , \_ -> Expect.equal 1 model1.pauseSeat
+                    , \_ -> Expect.equal (Just (toFloat Match.afkMs)) model1.afkLeft
                     , \_ -> Expect.equal [ HostTable.Broadcast ] effects
                     ]
                     ()
@@ -312,25 +286,19 @@ autoKickTests =
         [ test "while waiting applies Step and Broadcasts" <|
             \_ ->
                 let
-                    m0 =
-                        Match.beginWait humanOnTurn
-
-                    st0 =
-                        { emptyPlaying
-                            | scheduleId = 5
-                            , tLeft = toFloat (Match.timerSet m0)
-                            , afkLeft = Just (toFloat Match.afkMs)
-                        }
+                    model0 =
+                        playing (Match.beginWait humanOnTurn) 5
+                            |> (\m -> { m | afkLeft = Just (toFloat Match.afkMs) })
 
                     cfg =
                         { baseConfig | autoForSeat = \_ -> True }
 
-                    ( m1, st1, effects ) =
-                        HostTable.update HostTable.AutoKick cfg m0 st0
+                    ( model1, effects ) =
+                        HostTable.step HostTable.AutoKick cfg model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal False (Match.isWaiting m1)
-                    , \_ -> Expect.equal Nothing st1.afkLeft
+                    [ \_ -> Expect.equal False (Match.isWaiting model1.match)
+                    , \_ -> Expect.equal Nothing model1.afkLeft
                     , \_ -> Expect.equal True (List.member HostTable.Broadcast effects)
                     ]
                     ()
@@ -341,25 +309,33 @@ autoKickTests =
 -- fixtures
 
 
+idleSession : HostTable.Session
+idleSession =
+    { connection = Conn.idle
+    , onlineCode = ""
+    , onlineStatus = ""
+    , hostRetries = 0
+    , remoteHostId = Nothing
+    , hostGoneArmed = False
+    , hostGoneCheck = 0
+    }
+
+
+baseBindings : List Host.Binding
+baseBindings =
+    [ { peer = Just "host", away = False, auto = False }
+    , { peer = Nothing, away = False, auto = False }
+    ]
+
+
 baseConfig : HostTable.Config
 baseConfig =
     { settings = Settings.defaults
-    , menuOpen = False
-    , bindings =
-        [ { peer = Just "host", away = False, auto = False }
-        , { peer = Nothing, away = False, auto = False }
-        ]
     , autoForSeat = \_ -> False
     }
 
 
-baseDeal :
-    { plans : List Host.SeatPlan
-    , seed : Int
-    , minSeconds : Maybe Int
-    , scheduleId : Int
-    , fxGen : Int
-    }
+baseDeal : HostTable.Deal
 baseDeal =
     { plans =
         [ { name = "Host", cpu = False, peer = Just "host" }
@@ -372,9 +348,17 @@ baseDeal =
     }
 
 
-emptyPlaying : HostTable.State
-emptyPlaying =
-    HostTable.emptyState
+playing : Match.Match -> Int -> HostTable.Model
+playing m sid =
+    let
+        model =
+            HostTable.withMatch m
+    in
+    { model
+        | scheduleId = sid
+        , tLeft = toFloat (Match.timerSet m)
+        , bindings = baseBindings
+    }
 
 
 card : Int -> String -> String -> Bool -> Match.Card

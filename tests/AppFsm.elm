@@ -9,6 +9,8 @@ import Expect
 import Online.Protocol as Protocol exposing (Snapshot)
 import Page.Lobby as Lobby
 import Page.Setup as Setup
+import Page.Table.Guest as GuestTable
+import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Screen exposing (Event(..), TablePlay(..))
 import Test exposing (Test, describe, test)
@@ -87,6 +89,16 @@ sampleLocal =
     LocalTable.withMatch sampleMatch
 
 
+sampleHost : HostTable.Model
+sampleHost =
+    HostTable.withMatch sampleMatch
+
+
+sampleGuest : GuestTable.Model
+sampleGuest =
+    GuestTable.withSnapshot sampleSnap
+
+
 tableLocal : Screen.TableModel
 tableLocal =
     { play = Local sampleLocal, bag = sampleBag }
@@ -155,7 +167,7 @@ tests =
                 case
                     Screen.setup sampleSetup
                         |> Screen.step (EnterLobby sampleLobby)
-                        |> Maybe.andThen (Screen.enterHost sampleMatch sampleBag)
+                        |> Maybe.andThen (Screen.enterHost sampleHost sampleBag)
                 of
                     Just screen ->
                         Expect.all
@@ -171,7 +183,7 @@ tests =
                 case
                     Screen.setup sampleSetup
                         |> Screen.step (EnterLobby sampleLobby)
-                        |> Maybe.andThen (Screen.enterHost sampleMatch sampleBag)
+                        |> Maybe.andThen (Screen.enterHost sampleHost sampleBag)
                         |> Maybe.andThen (Screen.enterLobby sampleLobby)
                 of
                     Just screen ->
@@ -187,7 +199,7 @@ tests =
             \_ ->
                 case
                     Screen.setup sampleSetup
-                        |> Screen.enterGuest sampleSnap sampleBag
+                        |> Screen.enterGuest sampleGuest sampleBag
                         |> Maybe.andThen (Screen.step Finish)
                         |> Maybe.andThen (Screen.enterLobby sampleLobby)
                 of
@@ -202,7 +214,7 @@ tests =
                         Expect.fail "Over → Lobby should succeed"
         , test "legal Setup → Table Guest keeps Snapshot present" <|
             \_ ->
-                case Screen.enterGuest sampleSnap sampleBag (Screen.setup sampleSetup) of
+                case Screen.enterGuest sampleGuest sampleBag (Screen.setup sampleSetup) of
                     Just screen ->
                         Expect.all
                             [ \_ -> Expect.equal True (Screen.isTable screen)
@@ -237,7 +249,7 @@ tests =
             \_ ->
                 case
                     Screen.setup sampleSetup
-                        |> Screen.enterHost sampleMatch sampleBag
+                        |> Screen.enterHost sampleHost sampleBag
                         |> Maybe.andThen (Screen.quit sampleSetup)
                 of
                     Just screen ->
@@ -257,9 +269,9 @@ tests =
 
                     path =
                         Screen.setup sampleSetup
-                            |> Screen.enterHost sampleMatch sampleBag
+                            |> Screen.enterHost sampleHost sampleBag
                             |> Maybe.andThen (Screen.step Finish)
-                            |> Maybe.andThen (Screen.rematchHost rematch sampleBag)
+                            |> Maybe.andThen (Screen.rematchHost (HostTable.withMatch rematch) sampleBag)
                 in
                 case path of
                     Just screen ->
@@ -327,9 +339,9 @@ tests =
                 in
                 case
                     Screen.setup sampleSetup
-                        |> Screen.enterGuest sampleSnap sampleBag
+                        |> Screen.enterGuest sampleGuest sampleBag
                         |> Maybe.andThen (Screen.step Finish)
-                        |> Maybe.andThen (Screen.step (UpdateOver { play = Guest overSnap, bag = sampleBag }))
+                        |> Maybe.andThen (Screen.step (UpdateOver { play = Guest (GuestTable.withSnapshot overSnap), bag = sampleBag }))
                 of
                     Just screen ->
                         Expect.all
@@ -353,7 +365,7 @@ tests =
             \_ ->
                 case Screen.step (EnterTable tableLocal) (Screen.setup sampleSetup) of
                     Just table ->
-                        Expect.equal Nothing (Screen.step (EnterTable { play = Host sampleMatch, bag = sampleBag }) table)
+                        Expect.equal Nothing (Screen.step (EnterTable { play = Host sampleHost, bag = sampleBag }) table)
 
                     Nothing ->
                         Expect.fail "enter table should work"
@@ -414,7 +426,7 @@ tests =
 
                         table =
                             Screen.setup sampleSetup
-                                |> Screen.enterHost sampleMatch sampleBag
+                                |> Screen.enterHost sampleHost sampleBag
                     in
                     case Maybe.andThen (Screen.syncMatch ended) table of
                         Just screen ->
@@ -431,14 +443,14 @@ tests =
                     let
                         table =
                             Screen.setup sampleSetup
-                                |> Screen.enterGuest sampleSnap sampleBag
+                                |> Screen.enterGuest sampleGuest sampleBag
                     in
                     Expect.equal Nothing (Maybe.andThen (Screen.syncMatch sampleMatch) table)
             ]
         , describe "syncGuest"
             [ test "enters Table from Setup when snapshot is in play" <|
                 \_ ->
-                    case Screen.syncGuest sampleSnap sampleBag (Screen.setup sampleSetup) of
+                    case Screen.syncGuest sampleGuest sampleBag (Screen.setup sampleSetup) of
                         Just screen ->
                             Expect.all
                                 [ \_ -> Expect.equal True (Screen.isTable screen)
@@ -454,7 +466,7 @@ tests =
                         overSnap =
                             { sampleSnap | ov = True }
                     in
-                    case Screen.syncGuest overSnap sampleBag (Screen.setup sampleSetup) of
+                    case Screen.syncGuest (GuestTable.withSnapshot overSnap) sampleBag (Screen.setup sampleSetup) of
                         Just screen ->
                             Expect.all
                                 [ \_ -> Expect.equal True (Screen.isOver screen)
@@ -475,10 +487,10 @@ tests =
 
                         over =
                             Screen.setup sampleSetup
-                                |> Screen.enterGuest overSnap sampleBag
+                                |> Screen.enterGuest (GuestTable.withSnapshot overSnap) sampleBag
                                 |> Maybe.andThen (Screen.step Finish)
                     in
-                    case Maybe.andThen (Screen.syncGuest inPlay sampleBag) over of
+                    case Maybe.andThen (Screen.syncGuest (GuestTable.withSnapshot inPlay) sampleBag) over of
                         Just screen ->
                             Expect.all
                                 [ \_ -> Expect.equal True (Screen.isTable screen)
@@ -499,10 +511,10 @@ tests =
 
                         over =
                             Screen.setup sampleSetup
-                                |> Screen.enterGuest overSnap sampleBag
+                                |> Screen.enterGuest (GuestTable.withSnapshot overSnap) sampleBag
                                 |> Maybe.andThen (Screen.step Finish)
                     in
-                    case Maybe.andThen (Screen.syncGuest newer sampleBag) over of
+                    case Maybe.andThen (Screen.syncGuest (GuestTable.withSnapshot newer) sampleBag) over of
                         Just screen ->
                             Expect.all
                                 [ \_ -> Expect.equal True (Screen.isOver screen)

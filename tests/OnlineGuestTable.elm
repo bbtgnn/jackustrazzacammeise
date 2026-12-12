@@ -3,14 +3,14 @@ module OnlineGuestTable exposing (tests)
 import Expect
 import Local.Settings as Settings
 import Online.Guest as Guest
-import Online.GuestTable as GuestTable
 import Online.Protocol as Protocol exposing (Snapshot)
+import Page.Table.Guest as GuestTable
 import Test exposing (Test, describe, test)
 
 
 tests : Test
 tests =
-    describe "Online.GuestTable seam"
+    describe "Page.Table.Guest seam"
         [ applyTests
         , humanTapTests
         , clockTests
@@ -31,8 +31,8 @@ applyTests =
                     cfg =
                         baseConfig
                 in
-                case GuestTable.apply snap cfg Guest.init emptyState of
-                    GuestTable.Applied g1 st1 effects ->
+                case GuestTable.apply snap cfg GuestTable.emptyModel of
+                    GuestTable.Applied model1 effects ->
                         let
                             hasMedia =
                                 List.any
@@ -47,11 +47,11 @@ applyTests =
                                     effects
                         in
                         Expect.all
-                            [ \_ -> Expect.equal (Just snap) g1.snap
+                            [ \_ -> Expect.equal (Just snap) model1.guest.snap
                             , \_ -> Expect.equal True hasMedia
-                            , \_ -> Expect.equal snap.lg st1.log
-                            , \_ -> Expect.equal snap.tl st1.tLeft
-                            , \_ -> Expect.equal False st1.paused
+                            , \_ -> Expect.equal snap.lg model1.log
+                            , \_ -> Expect.equal snap.tl model1.tLeft
+                            , \_ -> Expect.equal False model1.paused
                             ]
                             ()
 
@@ -61,15 +61,23 @@ applyTests =
             \_ ->
                 case Guest.applySt baseSnap Guest.init of
                     Guest.Accepted g0 ->
+                        let
+                            model0 =
+                                let
+                                    m =
+                                        GuestTable.emptyModel
+                                in
+                                { m | guest = g0 }
+                        in
                         Expect.equal GuestTable.Ignored
-                            (GuestTable.apply baseSnap baseConfig g0 emptyState)
+                            (GuestTable.apply baseSnap baseConfig model0)
 
                     _ ->
                         Expect.fail "setup Accepted failed"
         , test "Closed when Snapshot.closed" <|
             \_ ->
                 Expect.equal GuestTable.Closed
-                    (GuestTable.apply { baseSnap | closed = True } baseConfig Guest.init emptyState)
+                    (GuestTable.apply { baseSnap | closed = True } baseConfig GuestTable.emptyModel)
         ]
 
 
@@ -79,15 +87,22 @@ humanTapTests =
         [ test "EmitAct Tap when it is my wait seat" <|
             \_ ->
                 let
-                    g0 =
-                        { ep = "ep1"
-                        , seq = 3
-                        , snap = Just baseSnap
-                        , displayTl = 90
+                    model0 =
+                        let
+                            m =
+                                GuestTable.emptyModel
+                        in
+                        { m
+                            | guest =
+                                { ep = "ep1"
+                                , seq = 3
+                                , snap = Just baseSnap
+                                , displayTl = 90
+                                }
                         }
 
-                    ( _, _, effects ) =
-                        GuestTable.update GuestTable.HumanTap baseConfig g0 emptyState
+                    ( _, effects ) =
+                        GuestTable.step GuestTable.HumanTap baseConfig model0
                 in
                 Expect.equal [ GuestTable.EmitAct (Protocol.Tap 3) ] effects
         , test "no EmitAct when not mine" <|
@@ -96,15 +111,22 @@ humanTapTests =
                     snap =
                         { baseSnap | w = 0 }
 
-                    g0 =
-                        { ep = ""
-                        , seq = 0
-                        , snap = Just snap
-                        , displayTl = 0
+                    model0 =
+                        let
+                            m =
+                                GuestTable.emptyModel
+                        in
+                        { m
+                            | guest =
+                                { ep = ""
+                                , seq = 0
+                                , snap = Just snap
+                                , displayTl = 0
+                                }
                         }
 
-                    ( _, _, effects ) =
-                        GuestTable.update GuestTable.HumanTap baseConfig g0 emptyState
+                    ( _, effects ) =
+                        GuestTable.step GuestTable.HumanTap baseConfig model0
                 in
                 Expect.equal [] effects
         ]
@@ -113,25 +135,30 @@ humanTapTests =
 clockTests : Test
 clockTests =
     describe "Clock"
-        [ test "ticks displayTl into State.tLeft" <|
+        [ test "ticks displayTl into Model.tLeft" <|
             \_ ->
                 let
-                    g0 =
-                        { ep = "ep1"
-                        , seq = 3
-                        , snap = Just baseSnap
-                        , displayTl = 10
+                    model0 =
+                        let
+                            m =
+                                GuestTable.emptyModel
+                        in
+                        { m
+                            | guest =
+                                { ep = "ep1"
+                                , seq = 3
+                                , snap = Just baseSnap
+                                , displayTl = 10
+                                }
+                            , tLeft = 10
                         }
 
-                    st0 =
-                        { emptyState | tLeft = 10 }
-
-                    ( g1, st1, effects ) =
-                        GuestTable.update (GuestTable.Clock 2000) baseConfig g0 st0
+                    ( model1, effects ) =
+                        GuestTable.step (GuestTable.Clock 2000) baseConfig model0
                 in
                 Expect.all
-                    [ \_ -> Expect.equal 8 g1.displayTl
-                    , \_ -> Expect.equal 8 st1.tLeft
+                    [ \_ -> Expect.equal 8 model1.guest.displayTl
+                    , \_ -> Expect.equal 8 model1.tLeft
                     , \_ -> Expect.equal [] effects
                     ]
                     ()
@@ -145,14 +172,8 @@ clockTests =
 baseConfig : GuestTable.Config
 baseConfig =
     { settings = Settings.defaults
-    , menuOpen = False
     , me = Just "guest-peer"
     }
-
-
-emptyState : GuestTable.State
-emptyState =
-    GuestTable.emptyState
 
 
 baseSnap : Snapshot

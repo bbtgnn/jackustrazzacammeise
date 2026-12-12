@@ -8,29 +8,26 @@ import Screen
 import Browser
 import Browser.Dom as Dom
 import Browser.Events
-import Domain.Match as Match exposing (Answer(..))
+import Domain.Match as Match
 import Html exposing (Html, text)
 import Json.Decode as Decode
 import Local.Fx as Fx
 import Local.Session as Session
 import Local.Settings as Settings exposing (Settings, Speed(..))
-import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
 import Online.Guest as Guest
-import Online.GuestTable as GuestTable
 import Online.Host as Host
-import Online.HostTable as HostTable
 import Online.Protocol as Protocol
 import Page.Lobby as Lobby
 import Page.Setup as Setup
+import Page.Table.Guest as GuestTable
+import Page.Table.Host as HostTable
 import Page.Table.Local as LocalTable
 import Ports
 import Process
 import Task
 import Time
-import View.GuestTable as GuestTableView
 import View.Over as Over
-import View.Table as TableView
 
 
 
@@ -63,28 +60,15 @@ type alias Model =
 
 
 {-| Flat working state for update/view; packed into `{ env, screen }`.
-Online wire session lives on Lobby.Model or Table/Over PlayBag — not here.
+Online wire session lives on Lobby.Model, Host/Guest page models, or thin PlayBag mirror.
 -}
 type alias Work =
     { mode : Setup.Mode
     , settings : Settings
     , screen : Screen.Screen
-    , log : List String
-    , paused : Bool
-    , menuOpen : Bool
-    , tLeft : Float
-    , scheduleId : Int
-    , afkLeft : Maybe Float
     , seed : Int
-    , swapSel : Maybe Int
-    , winnerName : Maybe String
-    , fxOverlay : Fx.Overlay
-    , fxGen : Int
-    , slapId : Maybe Int
     , motion : Transition.AnimState
     , reducedMotion : Bool
-    , host : Host.HostState
-    , guest : Guest.GuestState
     }
 
 
@@ -105,36 +89,25 @@ type Msg
     = SetupMsg Setup.Msg
     | LobbyMsg Lobby.Msg
     | LocalMsg LocalTable.Msg
+    | HostMsg HostTable.Msg
+    | GuestMsg GuestTable.Msg
     | SettingsLoaded Decode.Value
     | GotSeed Time.Posix
     | SetSpeed Speed
     | SetTk Speed
     | SetAuto Bool
     | SetSound Bool
-    | HumanTap
-    | Scheduled Int
-    | Clock Float
-    | PauseMenu
-    | Resume
     | QuitToSetup
-    | PickTarget Int
-    | PlayDrawnCard Int
-    | SwapToggle Int
-    | SwapFinish
-    | FocusNoOp
     | LeaveTable
     | RematchOnline
     | GuestRequestPause
-    | GuestDismissMenu
     | HostHeartbeat Time.Posix
-    | HostMarkSent Float
     | PeerMsg Decode.Value
     | PublishPresence Float
     | GuestHiAfterPresence
     | PeerLeaveAfterClosed
     | HostGoneCheck Int
     | MediaIgnored
-    | FxClear Int
     | MotionMsg Transition.AnimMsg
 
 
@@ -194,6 +167,30 @@ wireFromLobby l =
     }
 
 
+wireFromHost : HostTable.Model -> Wire
+wireFromHost h =
+    { connection = h.connection
+    , onlineCode = h.onlineCode
+    , onlineStatus = h.onlineStatus
+    , hostRetries = h.hostRetries
+    , remoteHostId = h.remoteHostId
+    , hostGoneArmed = h.hostGoneArmed
+    , hostGoneCheck = h.hostGoneCheck
+    }
+
+
+wireFromGuest : GuestTable.Model -> Wire
+wireFromGuest g =
+    { connection = g.connection
+    , onlineCode = g.onlineCode
+    , onlineStatus = g.onlineStatus
+    , hostRetries = g.hostRetries
+    , remoteHostId = g.remoteHostId
+    , hostGoneArmed = g.hostGoneArmed
+    , hostGoneCheck = g.hostGoneCheck
+    }
+
+
 wire : Work -> Wire
 wire w =
     case Screen.lobby w.screen of
@@ -201,17 +198,27 @@ wire w =
             wireFromLobby l
 
         Nothing ->
-            case Screen.table w.screen of
-                Just t ->
-                    wireFromBag t.bag
+            case Screen.host w.screen of
+                Just h ->
+                    wireFromHost h
 
                 Nothing ->
-                    case Screen.over w.screen of
-                        Just o ->
-                            wireFromBag o.bag
+                    case Screen.guest w.screen of
+                        Just g ->
+                            wireFromGuest g
 
                         Nothing ->
-                            idleWire
+                            case Screen.table w.screen of
+                                Just t ->
+                                    wireFromBag t.bag
+
+                                Nothing ->
+                                    case Screen.over w.screen of
+                                        Just o ->
+                                            wireFromBag o.bag
+
+                                        Nothing ->
+                                            idleWire
 
 
 putWireOnBag : Wire -> Screen.PlayBag -> Screen.PlayBag
@@ -225,6 +232,34 @@ putWireOnBag w bag =
         , hostGoneArmed = w.hostGoneArmed
         , hostGoneCheck = w.hostGoneCheck
     }
+
+
+putWireOnHost : Wire -> HostTable.Model -> HostTable.Model
+putWireOnHost w h =
+    HostTable.withSession
+        { connection = w.connection
+        , onlineCode = w.onlineCode
+        , onlineStatus = w.onlineStatus
+        , hostRetries = w.hostRetries
+        , remoteHostId = w.remoteHostId
+        , hostGoneArmed = w.hostGoneArmed
+        , hostGoneCheck = w.hostGoneCheck
+        }
+        h
+
+
+putWireOnGuest : Wire -> GuestTable.Model -> GuestTable.Model
+putWireOnGuest w g =
+    GuestTable.withSession
+        { connection = w.connection
+        , onlineCode = w.onlineCode
+        , onlineStatus = w.onlineStatus
+        , hostRetries = w.hostRetries
+        , remoteHostId = w.remoteHostId
+        , hostGoneArmed = w.hostGoneArmed
+        , hostGoneCheck = w.hostGoneCheck
+        }
+        g
 
 
 mapWire : (Wire -> Wire) -> Work -> Work
@@ -247,78 +282,54 @@ mapWire f model =
                                 , remoteHostId = w1.remoteHostId
                                 , hostGoneArmed = w1.hostGoneArmed
                                 , hostGoneCheck = w1.hostGoneCheck
-                                , host = model.host
-                                , guest = model.guest
                             }
                         )
                         model.screen
             }
 
         Nothing ->
-            if Screen.isTable model.screen then
-                { model
-                    | screen =
-                        Screen.mapTable
-                            (\t ->
-                                let
-                                    bag =
-                                        t.bag
-                                in
-                                { t
-                                    | bag =
-                                        putWireOnBag w1
-                                            { bag
-                                                | host = model.host
-                                                , guest = model.guest
-                                            }
-                                }
-                            )
-                            model.screen
-                }
+            let
+                screen1 =
+                    case Screen.host model.screen of
+                        Just h ->
+                            Screen.putHost (putWireOnHost w1 h) model.screen
 
-            else if Screen.isOver model.screen then
-                { model
-                    | screen =
-                        Screen.mapOver
-                            (\o ->
-                                let
-                                    bag =
-                                        o.bag
-                                in
-                                { o
-                                    | bag =
-                                        putWireOnBag w1
-                                            { bag
-                                                | host = model.host
-                                                , guest = model.guest
-                                            }
-                                }
-                            )
-                            model.screen
-                }
+                        Nothing ->
+                            case Screen.guest model.screen of
+                                Just g ->
+                                    Screen.putGuest (putWireOnGuest w1 g) model.screen
 
-            else
-                model
+                                Nothing ->
+                                    model.screen
+
+                screen2 =
+                    if Screen.isTable screen1 then
+                        Screen.mapTable (\t -> { t | bag = putWireOnBag w1 t.bag }) screen1
+
+                    else if Screen.isOver screen1 then
+                        Screen.mapOver (\o -> { o | bag = putWireOnBag w1 o.bag }) screen1
+
+                    else
+                        screen1
+            in
+            { model | screen = screen2 }
 
 
 unzip : Model -> Work
 unzip model =
     let
-        empty =
-            Screen.emptyPlayBag
-
-        bag =
+        bagMode =
             case Screen.table model.screen of
                 Just t ->
-                    t.bag
+                    t.bag.mode
 
                 Nothing ->
                     case Screen.over model.screen of
                         Just o ->
-                            o.bag
+                            o.bag.mode
 
                         Nothing ->
-                            empty
+                            Setup.Local
 
         fromScreen =
             case Screen.lobby model.screen of
@@ -328,8 +339,6 @@ unzip model =
                             model.env.settings
                     in
                     { mode = Setup.Online
-                    , host = l.host
-                    , guest = l.guest
                     , settings = { s | oname = l.oname, mode = "online" }
                     , seed = l.seed
                     }
@@ -338,16 +347,12 @@ unzip model =
                     case Screen.setupModel model.screen of
                         Just s ->
                             { mode = s.mode
-                            , host = Host.init
-                            , guest = Guest.init
                             , settings = s.settings
                             , seed = model.env.seed
                             }
 
                         Nothing ->
-                            { mode = bag.mode
-                            , host = bag.host
-                            , guest = bag.guest
+                            { mode = bagMode
                             , settings = model.env.settings
                             , seed = model.env.seed
                             }
@@ -355,22 +360,9 @@ unzip model =
     { mode = fromScreen.mode
     , settings = fromScreen.settings
     , screen = model.screen
-    , log = bag.log
-    , paused = bag.paused
-    , menuOpen = bag.menuOpen
-    , tLeft = bag.tLeft
-    , scheduleId = bag.scheduleId
-    , afkLeft = bag.afkLeft
     , seed = fromScreen.seed
-    , swapSel = bag.swapSel
-    , winnerName = bag.winnerName
-    , fxOverlay = bag.fxOverlay
-    , fxGen = bag.fxGen
-    , slapId = bag.slapId
     , motion = model.env.motion
     , reducedMotion = model.env.reducedMotion
-    , host = fromScreen.host
-    , guest = fromScreen.guest
     }
 
 
@@ -381,23 +373,10 @@ workBag w =
             wire w
     in
     { mode = w.mode
-    , log = w.log
-    , paused = w.paused
-    , menuOpen = w.menuOpen
-    , tLeft = w.tLeft
-    , scheduleId = w.scheduleId
-    , afkLeft = w.afkLeft
-    , swapSel = w.swapSel
-    , winnerName = w.winnerName
-    , fxOverlay = w.fxOverlay
-    , fxGen = w.fxGen
-    , slapId = w.slapId
     , connection = w0.connection
     , onlineCode = w0.onlineCode
     , onlineStatus = w0.onlineStatus
     , hostRetries = w0.hostRetries
-    , host = w.host
-    , guest = w.guest
     , remoteHostId = w0.remoteHostId
     , hostGoneArmed = w0.hostGoneArmed
     , hostGoneCheck = w0.hostGoneCheck
@@ -432,8 +411,6 @@ zip w =
                         { l
                             | seed = w.seed
                             , oname = w.settings.oname
-                            , host = w.host
-                            , guest = w.guest
                         }
                     )
                     w.screen
@@ -487,6 +464,12 @@ updateWork msg model =
         LocalMsg localMsg ->
             handleLocalMsg localMsg model
 
+        HostMsg hostMsg ->
+            handleHostMsg hostMsg model
+
+        GuestMsg guestMsg ->
+            handleGuestMsg guestMsg model
+
         SettingsLoaded value ->
             case Decode.decodeValue Settings.decoder value of
                 Ok s ->
@@ -523,11 +506,7 @@ updateWork msg model =
                     { model | settings = { s | auto = auto } }
 
                 next =
-                    if isOnlineHost next0 then
-                        setHostSeatAuto auto next0
-
-                    else
-                        next0
+                    setHostSeatAuto auto next0
 
                 save =
                     Ports.settingsSave (Settings.encode next.settings)
@@ -547,22 +526,21 @@ updateWork msg model =
                 ( m2, Cmd.batch [ save, guestAct, cmd ] )
 
             else if Screen.isHostPlay next.screen then
-                -- Mirror peer DoAuto: binding/`au` changes Broadcast even when AutoKick is a no-op.
                 if auto then
-                    case Screen.match next.screen of
-                        Just m ->
-                            case HostTable.update HostTable.AutoKick (hostConfig next) m (hostState next) of
-                                ( _, _, [] ) ->
+                    case Screen.host next.screen of
+                        Just h0 ->
+                            case HostTable.step HostTable.AutoKick (hostPageConfig next) h0 of
+                                ( _, [] ) ->
                                     let
                                         ( m2, bcmd ) =
                                             broadcastHost next
                                     in
                                     ( m2, Cmd.batch [ save, guestAct, bcmd ] )
 
-                                triple ->
+                                ( h1, effects ) ->
                                     let
                                         ( m2, cmd ) =
-                                            applyHost next triple
+                                            applyHostEffects next (Just h0) h1 effects
                                     in
                                     ( m2, Cmd.batch [ save, guestAct, cmd ] )
 
@@ -582,246 +560,35 @@ updateWork msg model =
         SetSound sound ->
             persist { model | settings = let s = model.settings in { s | sound = sound } }
 
-
-        HumanTap ->
-            if isOnlineGuest model then
-                applyGuest model
-                    (GuestTable.update GuestTable.HumanTap (guestConfig model) model.guest (guestState model))
-
-            else if Screen.isLocalPlay model.screen then
-                handleLocalMsg LocalTable.HumanTap model
-
-            else if Screen.isHostPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyHost model
-                            (HostTable.update HostTable.HumanTap (hostConfig model) m (hostState model))
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            else
-                ( model, Cmd.none )
-
-        Scheduled sid ->
-            if sid /= model.scheduleId then
-                ( model, Cmd.none )
-
-            else if Screen.isHostPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyHost model
-                            (HostTable.update (HostTable.Scheduled sid) (hostConfig model) m (hostState model))
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            else
-                ( model, Cmd.none )
-
-        Clock dt ->
-            if isOnlineGuest model then
-                applyGuest model
-                    (GuestTable.update (GuestTable.Clock dt) (guestConfig model) model.guest (guestState model))
-
-            else if Screen.isHostPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyHost model
-                            (HostTable.update (HostTable.Clock dt) (hostConfig model) m (hostState model))
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            else
-                ( model, Cmd.none )
-
-        PauseMenu ->
-            if isOnlineGuest model then
-                if not (Screen.isTable model.screen) || model.guest.snap == Nothing then
-                    ( model, Cmd.none )
-
-                else
-                    ( { model | menuOpen = True, motion = animateModal model.motion }
-                    , focusId (Ui.dialogSpec "pause-title").focusId
-                    )
-
-            else if Screen.isLocalPlay model.screen then
-                handleLocalMsg LocalTable.PauseMenu model
-
-            else if not (Screen.isTable model.screen) || Screen.match model.screen == Nothing then
-                ( model, Cmd.none )
-
-            else if model.paused then
-                ( { model | menuOpen = True }
-                , focusId (Ui.dialogSpec "pause-title").focusId
-                )
-
-            else if Screen.isHostPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        let
-                            pauseSeat =
-                                Conn.peers (wire model).connection
-                                    |> List.filter .sameTab
-                                    |> List.head
-                                    |> Maybe.andThen
-                                        (\p ->
-                                            Host.seatForPeer p.peer model.host.bindings m
-                                        )
-                                    |> Maybe.withDefault 0
-
-                            ( m2, cmd ) =
-                                applyHost model
-                                    (HostTable.update (HostTable.Pause { pauseSeat = pauseSeat })
-                                        (hostConfig model)
-                                        m
-                                        (hostState model)
-                                    )
-                        in
-                        ( { m2 | menuOpen = True, motion = animateModal m2.motion }
-                        , Cmd.batch [ focusId (Ui.dialogSpec "pause-title").focusId, cmd ]
-                        )
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            else
-                ( model, Cmd.none )
-
-        Resume ->
-            if isOnlineGuest model then
-                ( { model | menuOpen = False }, guestEmit Protocol.Resume )
-
-            else if Screen.isLocalPlay model.screen then
-                handleLocalMsg (LocalTable.Resume False) model
-
-            else if Screen.isHostPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyHost { model | menuOpen = False }
-                            (HostTable.update (HostTable.Resume False)
-                                (hostConfig { model | menuOpen = False })
-                                m
-                                (hostState model)
-                            )
-                            |> withFocus Ui.pauseFocusRestore
-
-                    Nothing ->
-                        ( { model | menuOpen = False }, Cmd.none )
-
-            else
-                ( { model | menuOpen = False }, Cmd.none )
-
         QuitToSetup ->
             if model.mode == Setup.Online then
                 leaveOnline model
 
             else
-                ( { model
-                    | screen = Screen.setup (setupFromWork model)
-                    , paused = False
-                    , menuOpen = False
-                    , log = []
-                    , afkLeft = Nothing
-                    , swapSel = Nothing
-                    , winnerName = Nothing
-                    , scheduleId = model.scheduleId + 1
-                    , fxOverlay = Fx.emptyOverlay
-                    , slapId = Nothing
-                  }
+                ( { model | screen = Screen.setup (setupFromWork model) }
                 , Cmd.none
                 )
 
-        PickTarget idx ->
-            if isOnlineGuest model then
-                ( model, guestEmit (Protocol.Pick idx) )
-
-            else if Screen.isLocalPlay model.screen then
-                handleLocalMsg (LocalTable.PickTarget idx) model
-
-            else
-                hostAnswer (PickFromTarget idx) model
-
-        PlayDrawnCard idx ->
-            if isOnlineGuest model then
-                ( model, guestEmit (Protocol.Reg idx) )
-
-            else if Screen.isLocalPlay model.screen then
-                handleLocalMsg (LocalTable.PlayDrawnCard idx) model
-
-            else
-                hostAnswer (PlayDrawn idx) model
-
-        SwapToggle j ->
-            if isOnlineGuest model then
-                case model.swapSel of
-                    Nothing ->
-                        ( { model | swapSel = Just j }, Cmd.none )
-
-                    Just a ->
-                        if a == j then
-                            ( { model | swapSel = Nothing }, Cmd.none )
-
-                        else
-                            ( { model | swapSel = Nothing }, guestEmit (Protocol.Swap a j) )
-
-            else if Screen.isLocalPlay model.screen then
-                handleLocalMsg (LocalTable.SwapToggle j) model
-
-            else
-                case model.swapSel of
-                    Nothing ->
-                        ( { model | swapSel = Just j }, Cmd.none )
-
-                    Just a ->
-                        if a == j then
-                            ( { model | swapSel = Nothing }, Cmd.none )
-
-                        else
-                            hostAnswer (SwapSeats a j) { model | swapSel = Nothing }
-
-        SwapFinish ->
-            if isOnlineGuest model then
-                ( { model | swapSel = Nothing }, guestEmit Protocol.Done )
-
-            else if Screen.isLocalPlay model.screen then
-                handleLocalMsg LocalTable.SwapFinish model
-
-            else
-                hostAnswer Done { model | swapSel = Nothing }
-
-        FocusNoOp ->
-            ( model, Cmd.none )
-
-
-
-
-
         LeaveTable ->
             leaveOnline model
-
-
-
 
         RematchOnline ->
             rematchOnline model
 
         GuestRequestPause ->
-            if isOnlineGuest model then
-                ( { model | menuOpen = False }, guestEmit Protocol.Pause )
+            case Screen.guest model.screen of
+                Just guest0 ->
+                    let
+                        ( m2, cmd ) =
+                            applyGuestPage model (Just guest0) { guest0 | menuOpen = False } Cmd.none
+                    in
+                    ( m2, Cmd.batch [ cmd, guestEmit Protocol.Pause ] )
 
-            else
-                ( model, Cmd.none )
-
-        GuestDismissMenu ->
-            ( { model | menuOpen = False }, Cmd.none )
+                Nothing ->
+                    ( model, Cmd.none )
 
         HostHeartbeat posix ->
             hostHeartbeat (Time.posixToMillis posix |> toFloat) model
-
-        HostMarkSent t ->
-            ( markHostSent t model, Cmd.none )
 
         PeerMsg value ->
             if Screen.isLobby model.screen then
@@ -904,36 +671,12 @@ updateWork msg model =
         MediaIgnored ->
             ( model, Cmd.none )
 
-        FxClear gen ->
-            if Screen.isLocalPlay model.screen then
-                handleLocalMsg (LocalTable.ClearFx gen) model
-
-            else if Screen.isHostPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyHost model
-                            (HostTable.update (HostTable.ClearFx gen) (hostConfig model) m (hostState model))
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            else if isOnlineGuest model then
-                applyGuest model
-                    (GuestTable.update (GuestTable.ClearFx gen) (guestConfig model) model.guest (guestState model))
-
-            else if gen /= model.fxGen then
-                ( model, Cmd.none )
-
-            else
-                ( { model | fxOverlay = Fx.emptyOverlay }, Cmd.none )
-
         MotionMsg animMsg ->
             let
                 ( motion, _ ) =
                     Transition.update animMsg model.motion
             in
             ( { model | motion = motion }, Cmd.none )
-
 
 
 handleSetupMsg : Setup.Msg -> Work -> ( Work, Cmd Msg )
@@ -1016,8 +759,6 @@ handleLobbyMsg lobbyMsg model =
                 model1 =
                     { model
                         | screen = Screen.mapLobby (\_ -> lobby1) model.screen
-                        , host = lobby1.host
-                        , guest = lobby1.guest
                         , seed = lobby1.seed
                         , mode = Setup.Online
                         , settings =
@@ -1050,11 +791,6 @@ handleLobbyMsg lobbyMsg model =
                     ( { model1
                         | screen = Screen.setup (setupFromWork { model1 | mode = Setup.Local })
                         , mode = Setup.Local
-                        , host = Host.init
-                        , guest = Guest.init
-                        , paused = False
-                        , menuOpen = False
-                        , scheduleId = model1.scheduleId + 1
                       }
                     , mapped
                     )
@@ -1081,8 +817,6 @@ enterLobbyScreen model =
             ( { model
                 | screen = screen
                 , mode = Setup.Online
-                , host = lobby.host
-                , guest = lobby.guest
                 , settings = settings1
               }
             , Ports.settingsSave (Settings.encode settings1)
@@ -1106,10 +840,9 @@ beginMatch model =
             LocalTable.begin cfg model.seed
 
         ( local1, cmd ) =
-            -- begin returns effects; map them the same way update does
             ( localModel, localEffectsToCmd effects )
     in
-    applyLocalPage { model | menuOpen = False } Nothing local1 cmd
+    applyLocalPage model Nothing local1 cmd
 
 
 handleLocalMsg : LocalTable.Msg -> Work -> ( Work, Cmd Msg )
@@ -1232,102 +965,61 @@ applyLocalPage model prevLocal local1 cmd =
     ( next, Cmd.map LocalMsg cmd )
 
 
-hostConfig : Work -> HostTable.Config
-hostConfig model =
+
+-- HOST PAGE
+
+
+hostPageConfig : Work -> HostTable.Config
+hostPageConfig model =
     { settings = model.settings
-    , menuOpen = model.menuOpen
-    , bindings = model.host.bindings
     , autoForSeat = \i -> seatIsAuto model i
     }
 
 
-hostState : Work -> HostTable.State
-hostState model =
-    { paused = model.paused
-    , tLeft = model.tLeft
-    , scheduleId = model.scheduleId
-    , afkLeft = model.afkLeft
-    , winnerName = model.winnerName
-    , fxOverlay = model.fxOverlay
-    , fxGen = model.fxGen
-    , slapId = model.slapId
-    , log = model.log
-    , swapSel = model.swapSel
-    , seed = model.seed
-    , waitSeq = model.host.waitSeq
-    , fxq = model.host.fxq
-    , pauseSeat = model.host.pauseSeat
-    , episode = model.host.episode
-    , seq = model.host.seq
-    }
-
-
-hostAnswer : Answer -> Work -> ( Work, Cmd Msg )
-hostAnswer ans model =
-    case Screen.match model.screen of
-        Just m ->
-            applyHost model
-                (HostTable.update (HostTable.Answer ans) (hostConfig model) m (hostState model))
-
+handleHostMsg : HostTable.Msg -> Work -> ( Work, Cmd Msg )
+handleHostMsg hostMsg model =
+    case Screen.host model.screen of
         Nothing ->
             ( model, Cmd.none )
 
-
-applyHostEnter : Work -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Work, Cmd Msg )
-applyHostEnter model result =
-    applyHostWith
-        (\scr m -> Screen.enterHost m (workBag model) scr |> Maybe.withDefault scr)
-        model
-        result
-
-
-applyHostRematch : Work -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Work, Cmd Msg )
-applyHostRematch model result =
-    applyHostWith
-        (\scr m -> Screen.rematchHost m (workBag model) scr |> Maybe.withDefault scr)
-        model
-        result
+        Just host0 ->
+            let
+                ( host1, cmd ) =
+                    HostTable.update hostMsg (hostPageConfig model) host0
+            in
+            applyHostPage model (Just host0) host1 cmd
 
 
-applyHost : Work -> ( Match.Match, HostTable.State, List HostTable.Effect ) -> ( Work, Cmd Msg )
-applyHost model result =
-    applyHostWith
-        (\app m -> Screen.syncMatch m app |> Maybe.withDefault (Screen.putMatch m app))
-        model
-        result
-
-
-applyHostWith :
-    (Screen.Screen -> Match.Match -> Screen.Screen)
-    -> Work
-    -> ( Match.Match, HostTable.State, List HostTable.Effect )
-    -> ( Work, Cmd Msg )
-applyHostWith putApp model ( m, st, effects ) =
+applyHostPage : Work -> Maybe HostTable.Model -> HostTable.Model -> Cmd HostTable.Msg -> ( Work, Cmd Msg )
+applyHostPage model prevHost host1 cmd =
     let
         prevPrompt =
-            Screen.match model.screen
-                |> Maybe.andThen Match.prompt
+            Maybe.andThen (Match.prompt << .match) prevHost
 
         promptAppeared =
-            prevPrompt == Nothing && Match.prompt m /= Nothing
+            prevPrompt == Nothing && Match.prompt host1.match /= Nothing
 
         over =
-            Match.isOver m
+            Match.isOver host1.match
+
+        prevOverlay =
+            Maybe.map .fxOverlay prevHost
+                |> Maybe.withDefault Fx.emptyOverlay
 
         overlay =
-            st.fxOverlay
+            host1.fxOverlay
 
         motion =
             model.motion
                 |> (\ms ->
-                        if overlay.toast /= Nothing && overlay.toast /= model.fxOverlay.toast then
+                        if overlay.toast /= Nothing && overlay.toast /= prevOverlay.toast then
                             animateToast ms
 
                         else
                             ms
                    )
                 |> (\ms ->
-                        if overlay.shout /= Nothing && overlay.shout /= model.fxOverlay.shout then
+                        if overlay.shout /= Nothing && overlay.shout /= prevOverlay.shout then
                             animateShout ms
 
                         else
@@ -1340,99 +1032,92 @@ applyHostWith putApp model ( m, st, effects ) =
                         else
                             ms
                    )
+                |> (\ms ->
+                        let
+                            wasOpen =
+                                Maybe.map .menuOpen prevHost |> Maybe.withDefault False
+                        in
+                        if host1.menuOpen && not wasOpen then
+                            animateModal ms
 
-        h =
-            model.host
+                        else
+                            ms
+                   )
+
+        bag =
+            putWireOnBag (wireFromHost host1) (workBag { model | mode = Setup.Online })
+
+        putScreen scr =
+            case prevHost of
+                Nothing ->
+                    Screen.enterHost host1 bag scr
+                        |> Maybe.withDefault scr
+
+                Just _ ->
+                    Screen.syncHost host1 scr
+                        |> Maybe.withDefault (Screen.putHost host1 scr)
+                        |> Screen.mapTable (\t -> { t | bag = bag })
+                        |> (\s ->
+                                if Screen.isOver s || Screen.isOver scr then
+                                    Screen.mapOver (\o -> { o | bag = bag }) s
+
+                                else
+                                    s
+                           )
 
         next =
             { model
-                | screen = putApp model.screen m
-                , paused = st.paused
-                , tLeft = st.tLeft
-                , scheduleId = st.scheduleId
-                , afkLeft = st.afkLeft
-                , winnerName = st.winnerName
-                , fxOverlay = st.fxOverlay
-                , fxGen = st.fxGen
-                , slapId = st.slapId
-                , log = st.log
-                , swapSel = st.swapSel
-                , seed = st.seed
+                | screen = putScreen model.screen
+                , seed = host1.seed
                 , motion = motion
-                , host =
-                    { h
-                        | waitSeq = st.waitSeq
-                        , fxq = st.fxq
-                        , pauseSeat = st.pauseSeat
-                        , episode = st.episode
-                        , seq = st.seq
-                    }
+                , mode = Setup.Online
             }
     in
-    mapHostEffects next effects
+    ( next, Cmd.map HostMsg cmd )
 
 
-mapHostEffects : Work -> List HostTable.Effect -> ( Work, Cmd Msg )
-mapHostEffects model effects =
+applyHostEffects : Work -> Maybe HostTable.Model -> HostTable.Model -> List HostTable.Effect -> ( Work, Cmd Msg )
+applyHostEffects model prevHost host0 effects =
     let
-        foldEffect e ( mAcc, cmds ) =
-            case e of
-                HostTable.Schedule sid ms ->
-                    ( mAcc, schedule sid ms :: cmds )
-
-                HostTable.Media vals ->
-                    ( mAcc, Cmd.batch (List.map Ports.mediaCmd vals) :: cmds )
-
-                HostTable.Focus id ->
-                    ( mAcc, focusId id :: cmds )
-
-                HostTable.SleepClearFx gen ms ->
-                    ( mAcc
-                    , (Process.sleep (toFloat ms) |> Task.perform (\_ -> FxClear gen)) :: cmds
-                    )
-
-                HostTable.Broadcast ->
-                    let
-                        ( m2, bcmd ) =
-                            broadcastHost mAcc
-                    in
-                    ( m2, bcmd :: cmds )
-
-        ( finalModel, cmdList ) =
-            List.foldl foldEffect ( model, [] ) effects
+        ( host1, cmd ) =
+            HostTable.effectsToCmd (hostPageConfig model) host0 effects
     in
-    ( finalModel, Cmd.batch (List.reverse cmdList) )
+    applyHostPage model prevHost host1 cmd
 
 
-guestConfig : Work -> GuestTable.Config
-guestConfig model =
+
+-- GUEST PAGE
+
+
+guestPageConfig : Work -> GuestTable.Config
+guestPageConfig model =
     { settings = model.settings
-    , menuOpen = model.menuOpen
     , me = Conn.me (wire model).connection
     }
 
 
-guestState : Work -> GuestTable.State
-guestState model =
-    { fxOverlay = model.fxOverlay
-    , fxGen = model.fxGen
-    , slapId = model.slapId
-    , winnerName = model.winnerName
-    , paused = model.paused
-    , swapSel = model.swapSel
-    , log = model.log
-    , tLeft = model.tLeft
-    }
+handleGuestMsg : GuestTable.Msg -> Work -> ( Work, Cmd Msg )
+handleGuestMsg guestMsg model =
+    case Screen.guest model.screen of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just guest0 ->
+            let
+                ( guest1, cmd ) =
+                    GuestTable.update guestMsg (guestPageConfig model) guest0
+            in
+            applyGuestPage model (Just guest0) guest1 cmd
 
 
-applyGuest : Work -> ( Guest.GuestState, GuestTable.State, List GuestTable.Effect ) -> ( Work, Cmd Msg )
-applyGuest model ( g, st, effects ) =
+applyGuestPage : Work -> Maybe GuestTable.Model -> GuestTable.Model -> Cmd GuestTable.Msg -> ( Work, Cmd Msg )
+applyGuestPage model prevGuest guest1 cmd =
     let
         prevSnap =
-            model.guest.snap
+            Maybe.andThen (.guest >> .snap) prevGuest
 
         promptAppeared =
-            case ( prevSnap, g.snap ) of
+            case ( prevSnap, guest1.guest.snap ) of
                 ( Just old, Just new ) ->
                     old.pr == Nothing && new.pr /= Nothing
 
@@ -1443,27 +1128,31 @@ applyGuest model ( g, st, effects ) =
                     False
 
         over =
-            case g.snap of
+            case guest1.guest.snap of
                 Just snap ->
                     snap.ov || snap.go /= Nothing
 
                 Nothing ->
                     False
 
+        prevOverlay =
+            Maybe.map .fxOverlay prevGuest
+                |> Maybe.withDefault Fx.emptyOverlay
+
         overlay =
-            st.fxOverlay
+            guest1.fxOverlay
 
         motion =
             model.motion
                 |> (\ms ->
-                        if overlay.toast /= Nothing && overlay.toast /= model.fxOverlay.toast then
+                        if overlay.toast /= Nothing && overlay.toast /= prevOverlay.toast then
                             animateToast ms
 
                         else
                             ms
                    )
                 |> (\ms ->
-                        if overlay.shout /= Nothing && overlay.shout /= model.fxOverlay.shout then
+                        if overlay.shout /= Nothing && overlay.shout /= prevOverlay.shout then
                             animateShout ms
 
                         else
@@ -1476,59 +1165,33 @@ applyGuest model ( g, st, effects ) =
                         else
                             ms
                    )
+                |> (\ms ->
+                        let
+                            wasOpen =
+                                Maybe.map .menuOpen prevGuest |> Maybe.withDefault False
+                        in
+                        if guest1.menuOpen && not wasOpen then
+                            animateModal ms
+
+                        else
+                            ms
+                   )
+
+        bag =
+            putWireOnBag (wireFromGuest guest1) (workBag { model | mode = Setup.Online })
+
+        putScreen scr =
+            Screen.syncGuest guest1 bag scr
+                |> Maybe.withDefault (Screen.putGuest guest1 scr)
 
         next =
             { model
-                | guest = g
-                , paused = st.paused
-                , tLeft = st.tLeft
-                , winnerName = st.winnerName
-                , fxOverlay = st.fxOverlay
-                , fxGen = st.fxGen
-                , slapId = st.slapId
-                , log = st.log
-                , swapSel = st.swapSel
+                | screen = putScreen model.screen
                 , motion = motion
-                , menuOpen =
-                    if st.paused then
-                        False
-
-                    else
-                        model.menuOpen
+                , mode = Setup.Online
             }
     in
-    ( next, mapGuestEffects effects )
-
-
-mapGuestEffects : List GuestTable.Effect -> Cmd Msg
-mapGuestEffects effects =
-    effects
-        |> List.map
-            (\e ->
-                case e of
-                    GuestTable.Media vals ->
-                        vals
-                            |> List.map Ports.mediaCmd
-                            |> Cmd.batch
-
-                    GuestTable.SleepClearFx gen ms ->
-                        Process.sleep (toFloat ms)
-                            |> Task.perform (\_ -> FxClear gen)
-
-                    GuestTable.EmitAct act ->
-                        guestEmit act
-
-                    GuestTable.Focus id ->
-                        focusId id
-            )
-        |> Cmd.batch
-
-
-schedule : Int -> Int -> Cmd Msg
-schedule sid ms =
-    Process.sleep (toFloat ms)
-        |> Task.perform (\_ -> Scheduled sid)
-
+    ( next, Cmd.map GuestMsg cmd )
 
 
 -- ONLINE TABLE (2a lobby + 2b Host authority)
@@ -1551,33 +1214,33 @@ guestEmit act =
 
 seatIsAuto : Work -> Int -> Bool
 seatIsAuto model i =
-    if isOnlineHost model then
-        model.host.bindings
-            |> List.drop i
-            |> List.head
-            |> Maybe.map .auto
-            |> Maybe.withDefault False
+    case Screen.host model.screen of
+        Just h ->
+            h.bindings
+                |> List.drop i
+                |> List.head
+                |> Maybe.map .auto
+                |> Maybe.withDefault False
 
-    else
-        model.settings.auto
+        Nothing ->
+            model.settings.auto
 
 
 setHostSeatAuto : Bool -> Work -> Work
 setHostSeatAuto on model =
-    let
-        h =
-            model.host
+    case Screen.host model.screen of
+        Nothing ->
+            model
 
-        me =
-            Conn.peers (wire model).connection
-                |> List.filter .sameTab
-                |> List.head
-                |> Maybe.map .peer
-    in
-    { model
-        | host =
-            { h
-                | bindings =
+        Just h ->
+            let
+                me =
+                    Conn.peers (wire model).connection
+                        |> List.filter .sameTab
+                        |> List.head
+                        |> Maybe.map .peer
+
+                bindings1 =
                     List.map
                         (\b ->
                             case me of
@@ -1592,8 +1255,8 @@ setHostSeatAuto on model =
                                     b
                         )
                         h.bindings
-            }
-    }
+            in
+            { model | screen = Screen.putHost { h | bindings = bindings1 } model.screen }
 
 
 codeAlphabet : String
@@ -1626,6 +1289,18 @@ onlineDisplayName model =
     Conn.trimDisplayName model.settings.oname
 
 
+sessionFromLobby : Lobby.Model -> HostTable.Session
+sessionFromLobby l =
+    { connection = l.connection
+    , onlineCode = l.onlineCode
+    , onlineStatus = l.onlineStatus
+    , hostRetries = l.hostRetries
+    , remoteHostId = l.remoteHostId
+    , hostGoneArmed = l.hostGoneArmed
+    , hostGoneCheck = l.hostGoneCheck
+    }
+
+
 leaveOnline : Work -> ( Work, Cmd Msg )
 leaveOnline model =
     let
@@ -1656,24 +1331,13 @@ leaveOnline model =
                     |> Maybe.withDefault (Screen.setup (setupFromWork { model | mode = Setup.Local }))
     in
     ( { model
-        | host = Host.init
-        , guest = Guest.init
-        , screen = nextScreen
+        | screen = nextScreen
         , mode =
             if Screen.isLobby nextScreen then
                 Setup.Online
 
             else
                 Setup.Local
-        , paused = False
-        , menuOpen = False
-        , scheduleId = model.scheduleId + 1
-        , log = []
-        , afkLeft = Nothing
-        , swapSel = Nothing
-        , winnerName = Nothing
-        , fxOverlay = Fx.emptyOverlay
-        , slapId = Nothing
       }
     , leaveCmd
     )
@@ -1681,103 +1345,118 @@ leaveOnline model =
 
 beginOnlineMatch : Work -> ( Work, Cmd Msg )
 beginOnlineMatch model =
-    -- Lobby.update StartMatch already stepped Connection to InMatch.
-    if not (isOnlineHost model && Conn.isInMatch (wire model).connection) then
-        ( model, Cmd.none )
+    case Screen.lobby model.screen of
+        Nothing ->
+            ( model, Cmd.none )
 
-    else
-        let
-            peers =
-                Conn.peers (wire model).connection
+        Just lobby ->
+            if not (isOnlineHost model && Conn.isInMatch lobby.connection) then
+                ( model, Cmd.none )
 
-            me =
-                peers
-                    |> List.filter .sameTab
-                    |> List.head
-                    |> Maybe.map .peer
+            else
+                let
+                    peers =
+                        Conn.peers lobby.connection
 
-            plans =
-                Host.lobbySeatPlans
-                    { me = me
-                    , myName = onlineDisplayName model
-                    , peers = peers
-                    , cpuCount = model.host.cpuFill
-                    , cpuNames = Settings.cpuNames
-                    }
+                    me =
+                        peers
+                            |> List.filter .sameTab
+                            |> List.head
+                            |> Maybe.map .peer
 
-            n =
-                List.length plans
-        in
-        if n < 2 then
-            ( mapWire (\w -> { w | onlineStatus = "Servono almeno 2 posti al tavolo." }) model, Cmd.none )
-
-        else
-            let
-                h =
-                    model.host
-
-                base =
-                    { model
-                        | menuOpen = False
-                        , host =
-                            { h
-                                | bindings = Host.bindingsFromPlans plans
-                                , lastSent = 0
+                    plans =
+                        Host.lobbySeatPlans
+                            { me = me
+                            , myName = onlineDisplayName model
+                            , peers = peers
+                            , cpuCount = lobby.host.cpuFill
+                            , cpuNames = Settings.cpuNames
                             }
-                    }
-                        |> mapWire (\w -> { w | onlineStatus = "" })
 
-                result =
-                    HostTable.begin (hostConfig base)
-                        { plans = plans
-                        , seed = model.seed
-                        , minSeconds = model.settings.min
-                        , scheduleId = model.scheduleId
-                        , fxGen = model.fxGen
-                        }
-            in
-            applyHostEnter base result
+                    n =
+                        List.length plans
+                in
+                if n < 2 then
+                    ( mapWire (\w -> { w | onlineStatus = "Servono almeno 2 posti al tavolo." }) model, Cmd.none )
+
+                else
+                    let
+                        session =
+                            let
+                                s0 =
+                                    sessionFromLobby lobby
+                            in
+                            { s0 | onlineStatus = "" }
+
+                        bindings =
+                            Host.bindingsFromPlans plans
+
+                        ( host0, effects ) =
+                            HostTable.begin (hostPageConfig model)
+                                { plans = plans
+                                , seed = model.seed
+                                , minSeconds = model.settings.min
+                                , scheduleId = 0
+                                , fxGen = 0
+                                }
+                                session
+                                bindings
+                                lobby.host.cpuFill
+                    in
+                    applyHostEffects model Nothing host0 effects
 
 
 rematchOnline : Work -> ( Work, Cmd Msg )
 rematchOnline model =
-    case ( isOnlineHost model, Screen.match model.screen ) of
-        ( True, Just m ) ->
+    case ( isOnlineHost model, Screen.host model.screen ) of
+        ( True, Just host0 ) ->
             let
                 present =
                     Conn.peers (wire model).connection |> List.map .peer
 
                 plans =
                     Host.rematchPlans
-                        (List.map .name (Match.seats m))
-                        model.host.bindings
-                        (Match.seats m)
+                        (List.map .name (Match.seats host0.match))
+                        host0.bindings
+                        (Match.seats host0.match)
                         present
 
-                h =
-                    model.host
+                bindings =
+                    Host.bindingsFromPlans plans
 
-                base =
-                    { model
-                        | menuOpen = False
-                        , host =
-                            { h
-                                | bindings = Host.bindingsFromPlans plans
-                                , lastSent = 0
-                            }
-                    }
+                session =
+                    HostTable.sessionOf host0
 
-                result =
-                    HostTable.rematch (hostConfig base)
+                ( host1, effects ) =
+                    HostTable.rematch (hostPageConfig model)
                         { plans = plans
                         , seed = model.seed
                         , minSeconds = model.settings.min
-                        , scheduleId = model.scheduleId
-                        , fxGen = model.fxGen
+                        , scheduleId = host0.scheduleId
+                        , fxGen = host0.fxGen
                         }
-                        m
+                        session
+                        bindings
+                        host0.cpuFill
+                        host0
             in
-            applyHostRematch base result
+            applyHostEffects { model | mode = Setup.Online } (Just host0) host1 effects
+                |> (\( m, cmd ) ->
+                        case Screen.host m.screen of
+                            Just h ->
+                                let
+                                    bag =
+                                        putWireOnBag (wireFromHost h) (workBag m)
+
+                                    screen =
+                                        Screen.rematchHost h bag m.screen
+                                            |> Maybe.withDefault m.screen
+                                in
+                                ( { m | screen = screen }, cmd )
+
+                            Nothing ->
+                                ( m, cmd )
+                   )
 
         _ ->
             ( model, Cmd.none )
@@ -1785,73 +1464,30 @@ rematchOnline model =
 
 broadcastHost : Work -> ( Work, Cmd Msg )
 broadcastHost model =
-    case ( isOnlineHost model, Screen.match model.screen ) of
-        ( True, Just m ) ->
-            let
-                h =
-                    model.host
+    case Screen.host model.screen of
+        Just host0 ->
+            applyHostEffects model (Just host0) host0 [ HostTable.Broadcast ]
 
-                ( snap, seq1 ) =
-                    Host.makeSnapshot
-                        { match = m
-                        , bindings = h.bindings
-                        , episode = h.episode
-                        , seq = h.seq
-                        , tk = Settings.speedToString model.settings.tk
-                        , tLeft = model.tLeft
-                        , paused = model.paused
-                        , pauseSeat = h.pauseSeat
-                        , modal = model.menuOpen || Match.prompt m /= Nothing
-                        , log = model.log
-                        , afkLeft = model.afkLeft
-                        , waitSeq = h.waitSeq
-                        , fx = h.fxq
-                        , go =
-                            if Match.isOver m then
-                                Just
-                                    { w = Maybe.withDefault "Nessuno" model.winnerName
-                                    , rank = List.map .name (Match.seats m)
-                                    , st = ""
-                                    }
-
-                            else
-                                Nothing
-                        }
-
-                next =
-                    { model | host = { h | seq = seq1, fxq = [] } }
-            in
-            ( next
-            , Cmd.batch
-                [ Ports.peerCmd (Host.encodeEmitSt snap)
-                , Task.perform (\p -> HostMarkSent (toFloat (Time.posixToMillis p))) Time.now
-                ]
-            )
-
-        _ ->
+        Nothing ->
             ( model, Cmd.none )
-
-
-markHostSent : Float -> Work -> Work
-markHostSent nowMs model =
-    let
-        h =
-            model.host
-    in
-    { model | host = { h | lastSent = nowMs } }
 
 
 hostHeartbeat : Float -> Work -> ( Work, Cmd Msg )
 hostHeartbeat nowMs model =
-    if isOnlineHost model && Screen.match model.screen /= Nothing then
-        if model.host.lastSent == 0 || nowMs - model.host.lastSent > 900 then
-            broadcastHost model
+    case Screen.host model.screen of
+        Just h ->
+            if isOnlineHost model then
+                if h.lastSent == 0 || nowMs - h.lastSent > 900 then
+                    broadcastHost model
 
-        else
+                else
+                    ( model, Cmd.none )
+
+            else
+                ( model, Cmd.none )
+
+        Nothing ->
             ( model, Cmd.none )
-
-    else
-        ( model, Cmd.none )
 
 
 handlePeerMsg : Decode.Value -> Work -> ( Work, Cmd Msg )
@@ -1933,7 +1569,7 @@ handlePeerMsg value model =
                                                 , onlineStatus = ""
                                             }
                                         )
-                                        { model | host = Host.init, guest = Guest.init }
+                                        model
                                     , Cmd.none
                                     )
 
@@ -1970,7 +1606,30 @@ handleGuestSt value model =
                 ( model, Cmd.none )
 
             else
-                case GuestTable.apply msg.snap (guestConfig model) model.guest (guestState model) of
+                let
+                    guest0 =
+                        case Screen.guest model.screen of
+                            Just g ->
+                                g
+
+                            Nothing ->
+                                case Screen.lobby model.screen of
+                                    Just lobby ->
+                                        GuestTable.withSession (sessionFromLobby lobby) GuestTable.emptyModel
+
+                                    Nothing ->
+                                        GuestTable.withSession
+                                            { connection = (wire model).connection
+                                            , onlineCode = (wire model).onlineCode
+                                            , onlineStatus = (wire model).onlineStatus
+                                            , hostRetries = (wire model).hostRetries
+                                            , remoteHostId = (wire model).remoteHostId
+                                            , hostGoneArmed = (wire model).hostGoneArmed
+                                            , hostGoneCheck = (wire model).hostGoneCheck
+                                            }
+                                            GuestTable.emptyModel
+                in
+                case GuestTable.apply msg.snap (guestPageConfig model) guest0 of
                     GuestTable.Closed ->
                         guestTableClosed "Tavolo chiuso." model
 
@@ -1980,39 +1639,26 @@ handleGuestSt value model =
                     GuestTable.Invalid ->
                         ( model, Cmd.none )
 
-                    GuestTable.Applied g1 st1 effects ->
+                    GuestTable.Applied guest1 effects ->
                         let
                             conn1 =
-                                if Conn.isLobby (wire model).connection then
-                                    Conn.step MatchStarted (wire model).connection |> Maybe.withDefault (wire model).connection
+                                if Conn.isLobby guest1.connection then
+                                    Conn.step MatchStarted guest1.connection
+                                        |> Maybe.withDefault guest1.connection
 
                                 else
-                                    (wire model).connection
+                                    guest1.connection
 
-                            modelWire =
-                                mapWire
-                                    (\w ->
-                                        { w
-                                            | connection = conn1
-                                            , onlineStatus = ""
-                                        }
-                                    )
-                                    model
-
-                            bag =
-                                workBag modelWire
-
-                            base =
-                                { modelWire
-                                    | screen =
-                                        Screen.syncGuest msg.snap bag modelWire.screen
-                                            |> Maybe.withDefault modelWire.screen
+                            guest2 =
+                                { guest1
+                                    | connection = conn1
+                                    , onlineStatus = ""
                                 }
 
-                            ( m2, cmd ) =
-                                applyGuest base ( g1, st1, effects )
+                            cmd =
+                                GuestTable.effectsToCmd effects
                         in
-                        ( m2, cmd )
+                        applyGuestPage model (Screen.guest model.screen) guest2 cmd
 
 
 guestTableClosed : String -> Work -> ( Work, Cmd Msg )
@@ -2049,14 +1695,8 @@ guestTableClosed status model =
                                     |> Maybe.withDefault (Screen.setup Setup.init)
             in
             { model
-                | guest = Guest.init
-                , host = Host.init
-                , screen = screen
+                | screen = screen
                 , mode = Setup.Online
-                , paused = False
-                , menuOpen = False
-                , scheduleId = model.scheduleId + 1
-                , fxOverlay = Fx.emptyOverlay
             }
     in
     case Conn.step HostDeparted (wire model).connection of
@@ -2102,21 +1742,28 @@ handlePeersWire value model =
                         applyHostPresence delta.left delta.rejoining base
 
                     else
-                        let
-                            h =
-                                base.host
+                        case Screen.lobby base.screen of
+                            Just lobby ->
+                                let
+                                    h =
+                                        lobby.host
 
-                            cpu =
-                                max 0 (min h.cpuFill (10 - List.length delta.peers))
+                                    cpu =
+                                        max 0 (min h.cpuFill (10 - List.length delta.peers))
+                                in
+                                syncHostWatch
+                                    { base
+                                        | screen =
+                                            Screen.mapLobby
+                                                (\_ -> { lobby | host = { h | cpuFill = cpu } })
+                                                base.screen
+                                    }
+                                    delta.peers
 
-                            withCpu =
-                                { base | host = { h | cpuFill = cpu } }
-                        in
-                        syncHostWatch withCpu delta.peers
+                            Nothing ->
+                                syncHostWatch base delta.peers
 
 
-{-| Guest: 5s debounce after peer list loses remote host → HostDeparted.
--}
 syncHostWatch : Work -> List Conn.PeerInfo -> ( Work, Cmd Msg )
 syncHostWatch model peers =
     if not (isOnlineGuest model) then
@@ -2157,11 +1804,11 @@ syncHostWatch model peers =
 
 applyHostPresence : List String -> List { peer : String, name : String, sameTab : Bool } -> Work -> ( Work, Cmd Msg )
 applyHostPresence left rejoining model =
-    case Screen.match model.screen of
+    case Screen.host model.screen of
         Nothing ->
             ( model, Cmd.none )
 
-        Just m0 ->
+        Just host0 ->
             let
                 afterLeft =
                     List.foldl
@@ -2178,9 +1825,9 @@ applyHostPresence left rejoining model =
                                     , needClear = acc.needClear || out.clearWait
                                     }
                         )
-                        { bindings = model.host.bindings
-                        , match = m0
-                        , logs = model.log
+                        { bindings = host0.bindings
+                        , match = host0.match
+                        , logs = host0.log
                         , needResolve = False
                         , needClear = False
                         }
@@ -2220,42 +1867,35 @@ applyHostPresence left rejoining model =
                     else
                         m3
 
-                h =
-                    model.host
-
-                next =
-                    { model
-                        | host = { h | bindings = b2 }
-                        , log = logs2
-                    }
+                host1 =
+                    { host0 | bindings = b2, match = m2, log = logs2 }
 
                 reschedule =
-                    if afterLeft.needClear && not model.paused then
+                    if afterLeft.needClear && not host0.paused then
                         True
 
                     else
                         afterLeft.needResolve || afterLeft.needClear
             in
-            if b2 /= model.host.bindings || m4 /= m0 then
-                applyHost next
-                    (HostTable.update (HostTable.Commit m4 reschedule)
-                        (hostConfig next)
-                        m0
-                        (hostState next)
-                    )
+            if b2 /= host0.bindings || m4 /= host0.match then
+                let
+                    ( host2, effects ) =
+                        HostTable.step (HostTable.Commit m4 reschedule) (hostPageConfig model) host1
+                in
+                applyHostEffects model (Just host0) host2 effects
 
             else
-                ( next, Cmd.none )
+                applyHostPage model (Just host0) host1 Cmd.none
 
 
 handleHostAct : String -> Protocol.Action -> Work -> ( Work, Cmd Msg )
 handleHostAct peer action model =
-    case Screen.match model.screen of
+    case Screen.host model.screen of
         Nothing ->
             ( model, Cmd.none )
 
-        Just m ->
-            case Host.seatForPeer peer model.host.bindings m of
+        Just host0 ->
+            case Host.seatForPeer peer host0.bindings host0.match of
                 Nothing ->
                     ( model, Cmd.none )
 
@@ -2264,10 +1904,10 @@ handleHostAct peer action model =
                         intent =
                             Host.interpretAct action
                                 { seat = seat
-                                , waiting = Match.isWaiting m
-                                , next = Match.nextSeat m
-                                , waitSeq = model.host.waitSeq
-                                , promptSeat = Session.promptSeat m
+                                , waiting = Match.isWaiting host0.match
+                                , next = Match.nextSeat host0.match
+                                , waitSeq = host0.waitSeq
+                                , promptSeat = Session.promptSeat host0.match
                                 }
                     in
                     case intent of
@@ -2275,49 +1915,31 @@ handleHostAct peer action model =
                             ( model, Cmd.none )
 
                         Host.DoTap ->
-                            if model.paused || model.menuOpen || Match.isOver m then
+                            if host0.paused || host0.menuOpen || Match.isOver host0.match then
                                 ( model, Cmd.none )
 
                             else
-                                applyHost model
-                                    (HostTable.update HostTable.HumanTap (hostConfig model) m (hostState model))
+                                handleHostMsg HostTable.HumanTap model
 
                         Host.DoAnswer ans ->
-                            hostAnswer ans model
+                            handleHostMsg (HostTable.Answer ans) model
 
                         Host.DoPause ->
-                            if model.paused || Match.isOver m || model.menuOpen then
+                            if host0.paused || Match.isOver host0.match || host0.menuOpen then
                                 ( model, Cmd.none )
 
                             else
-                                let
-                                    ( m2, cmd ) =
-                                        applyHost model
-                                            (HostTable.update (HostTable.Pause { pauseSeat = seat })
-                                                (hostConfig model)
-                                                m
-                                                (hostState model)
-                                            )
-                                in
-                                ( { m2 | menuOpen = True, motion = animateModal m2.motion }, cmd )
+                                handleHostMsg (HostTable.PauseMenu { pauseSeat = seat }) model
 
                         Host.DoResume ->
-                            if model.paused && model.host.pauseSeat == seat then
-                                applyHost { model | menuOpen = False }
-                                    (HostTable.update (HostTable.Resume False)
-                                        (hostConfig { model | menuOpen = False })
-                                        m
-                                        (hostState model)
-                                    )
+                            if host0.paused && host0.pauseSeat == seat then
+                                handleHostMsg (HostTable.Resume False) model
 
                             else
                                 ( model, Cmd.none )
 
                         Host.DoAuto on ->
                             let
-                                h =
-                                    model.host
-
                                 bindings1 =
                                     List.indexedMap
                                         (\i b ->
@@ -2327,17 +1949,15 @@ handleHostAct peer action model =
                                             else
                                                 b
                                         )
-                                        h.bindings
-
-                                next =
-                                    { model | host = { h | bindings = bindings1 } }
+                                        host0.bindings
 
                                 nm =
-                                    Session.seatName m seat
+                                    Session.seatName host0.match seat
 
                                 logged =
-                                    { next
-                                        | log =
+                                    { host0
+                                        | bindings = bindings1
+                                        , log =
                                             pushLog
                                                 (if on then
                                                     nm ++ ": autoplay attivo."
@@ -2345,19 +1965,19 @@ handleHostAct peer action model =
                                                  else
                                                     nm ++ ": autoplay spento."
                                                 )
-                                                model.log
+                                                host0.log
                                     }
                             in
                             if on then
-                                case HostTable.update HostTable.AutoKick (hostConfig logged) m (hostState logged) of
-                                    ( _, _, [] ) ->
-                                        broadcastHost logged
+                                case HostTable.step HostTable.AutoKick (hostPageConfig model) logged of
+                                    ( _, [] ) ->
+                                        applyHostEffects model (Just host0) logged [ HostTable.Broadcast ]
 
-                                    triple ->
-                                        applyHost logged triple
+                                    ( host1, effects ) ->
+                                        applyHostEffects model (Just host0) host1 effects
 
                             else
-                                broadcastHost logged
+                                applyHostEffects model (Just host0) logged [ HostTable.Broadcast ]
 
 
 handleJoinFailed : String -> Work -> ( Work, Cmd Msg )
@@ -2499,16 +2119,6 @@ pushLog line log =
     List.take 30 (line :: log)
 
 
-focusId : String -> Cmd Msg
-focusId id =
-    Task.attempt (\_ -> FocusNoOp) (Dom.focus id)
-
-
-withFocus : String -> ( Work, Cmd Msg ) -> ( Work, Cmd Msg )
-withFocus id ( model, cmd ) =
-    ( model, Cmd.batch [ cmd, focusId id ] )
-
-
 -- SUBSCRIPTIONS
 
 
@@ -2529,20 +2139,23 @@ subscriptionsWork model =
 
             Nothing ->
                 Sub.none
-        , if Screen.isTable model.screen then
-            case Screen.local model.screen of
-                Just localModel ->
-                    Sub.map LocalMsg (LocalTable.subscriptions localModel)
+        , case Screen.local model.screen of
+            Just localModel ->
+                Sub.map LocalMsg (LocalTable.subscriptions localModel)
 
-                Nothing ->
-                    Browser.Events.onAnimationFrameDelta Clock
+            Nothing ->
+                case Screen.host model.screen of
+                    Just hostModel ->
+                        Sub.map HostMsg (HostTable.subscriptions hostModel)
 
-          else if model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
-            Browser.Events.onAnimationFrameDelta Clock
+                    Nothing ->
+                        case Screen.guest model.screen of
+                            Just guestModel ->
+                                Sub.map GuestMsg (GuestTable.subscriptions guestModel)
 
-          else
-            Sub.none
-        , if isOnlineHost model && Screen.match model.screen /= Nothing then
+                            Nothing ->
+                                Sub.none
+        , if isOnlineHost model && Screen.host model.screen /= Nothing then
             Time.every 1000 HostHeartbeat
 
           else
@@ -2568,79 +2181,30 @@ localViewConfig model =
     }
 
 
-tableChrome : Work -> TableView.Chrome
-tableChrome model =
-    { paused = model.paused
-    , menuOpen = model.menuOpen
-    , tLeft = model.tLeft
-    , afkLeft = model.afkLeft
-    , slapId = model.slapId
-    , log = model.log
-    , swapSel = model.swapSel
-    , fxOverlay = model.fxOverlay
-    , motion = model.motion
-    , reducedMotion = model.reducedMotion
-    , settings = model.settings
-    , role = TableView.Host
-    , mode = model.mode
-    }
-
-
-tableConfig : Work -> TableView.Config Msg
-tableConfig model =
-    { humanTap = HumanTap
-    , pauseMenu = PauseMenu
-    , resume = Resume
-    , quitOrLeave = LeaveTable
-    , pickTarget = PickTarget
-    , playDrawn = PlayDrawnCard
-    , swapToggle = SwapToggle
-    , swapFinish = SwapFinish
+hostViewConfig : Work -> HostTable.ViewConfig Msg
+hostViewConfig model =
+    { toMsg = HostMsg
     , setSpeed = SetSpeed
     , setAuto = SetAuto
-    , motionMsg = MotionMsg
-    , seatIsAuto = seatIsAuto model
-    }
-
-
-guestTableConfig : GuestTableView.Config Msg
-guestTableConfig =
-    { humanTap = HumanTap
-    , pauseMenu = PauseMenu
-    , resume = Resume
     , leaveTable = LeaveTable
-    , pickTarget = PickTarget
-    , playDrawn = PlayDrawnCard
-    , swapToggle = SwapToggle
-    , swapFinish = SwapFinish
-    , setAuto = SetAuto
-    , guestRequestPause = GuestRequestPause
-    , guestDismissMenu = GuestDismissMenu
     , motionMsg = MotionMsg
+    , settings = model.settings
+    , motion = model.motion
+    , reducedMotion = model.reducedMotion
+    , autoForSeat = \i -> seatIsAuto model i
     }
 
 
-guestTableState : Work -> Protocol.Snapshot -> GuestTableView.State
-guestTableState model snap =
-    { snap = snap
-    , chrome =
-        { displayTl = model.guest.displayTl
-        , paused = model.paused
-        , menuOpen = model.menuOpen
-        , slapId = model.slapId
-        , swapSel = model.swapSel
-        , fxOverlay = model.fxOverlay
-        , motion = model.motion
-        , reducedMotion = model.reducedMotion
-        , settings = model.settings
-        , winnerName = model.winnerName
-        }
-    , conn =
-        { me = Conn.me (wire model).connection
-        , code = Conn.code (wire model).connection
-        , peersN = List.length (Conn.peers (wire model).connection)
-        , onlineCode = (wire model).onlineCode
-        }
+guestViewConfig : Work -> GuestTable.ViewConfig Msg
+guestViewConfig model =
+    { toMsg = GuestMsg
+    , setAuto = SetAuto
+    , leaveTable = LeaveTable
+    , guestRequestPause = GuestRequestPause
+    , motionMsg = MotionMsg
+    , settings = model.settings
+    , motion = model.motion
+    , reducedMotion = model.reducedMotion
     }
 
 
@@ -2672,15 +2236,28 @@ overMatchState model =
             }
 
         Nothing ->
-            { winnerName = model.winnerName
-            , match = Screen.match model.screen
-            , isHost = isOnlineHost model
-            , mode = model.mode
-            , fxOverlay = model.fxOverlay
-            , motion = model.motion
-            , reducedMotion = model.reducedMotion
-            , settingsTk = model.settings.tk
-            }
+            case Screen.host model.screen of
+                Just hostModel ->
+                    { winnerName = hostModel.winnerName
+                    , match = Just hostModel.match
+                    , isHost = True
+                    , mode = Setup.Online
+                    , fxOverlay = hostModel.fxOverlay
+                    , motion = model.motion
+                    , reducedMotion = model.reducedMotion
+                    , settingsTk = model.settings.tk
+                    }
+
+                Nothing ->
+                    { winnerName = Nothing
+                    , match = Screen.match model.screen
+                    , isHost = isOnlineHost model
+                    , mode = model.mode
+                    , fxOverlay = Fx.emptyOverlay
+                    , motion = model.motion
+                    , reducedMotion = model.reducedMotion
+                    , settingsTk = model.settings.tk
+                    }
 
 
 overGuestConfig : Over.GuestConfig Msg
@@ -2693,13 +2270,14 @@ overGuestConfig =
 overGuestState : Work -> Over.GuestState
 overGuestState model =
     let
-        snap =
-            case Screen.snapshot model.screen of
-                Just s ->
-                    Just s
+        guestModel =
+            Screen.guest model.screen
 
-                Nothing ->
-                    model.guest.snap
+        snap =
+            Screen.snapshot model.screen
+
+        winnerName =
+            Maybe.andThen .winnerName guestModel
 
         w =
             case snap of
@@ -2709,10 +2287,10 @@ overGuestState model =
                             go.w
 
                         Nothing ->
-                            Maybe.withDefault "Nessuno" model.winnerName
+                            Maybe.withDefault "Nessuno" winnerName
 
                 Nothing ->
-                    Maybe.withDefault "Nessuno" model.winnerName
+                    Maybe.withDefault "Nessuno" winnerName
 
         rank =
             case snap of
@@ -2739,11 +2317,15 @@ overGuestState model =
 
                 Nothing ->
                     ""
+
+        fxOverlay =
+            Maybe.map .fxOverlay guestModel
+                |> Maybe.withDefault Fx.emptyOverlay
     in
     { winner = w
     , rank = rank
     , st = st
-    , fxOverlay = model.fxOverlay
+    , fxOverlay = fxOverlay
     , motion = model.motion
     , reducedMotion = model.reducedMotion
     , settingsTk = model.settings.tk
@@ -2769,31 +2351,24 @@ viewWork model =
                 text ""
 
     else if Screen.isTable model.screen then
-        if isOnlineGuest model then
-            case Screen.snapshot model.screen of
-                Just snap ->
-                    GuestTableView.view guestTableConfig (guestTableState model snap)
+        case Screen.guest model.screen of
+            Just guestModel ->
+                GuestTable.view (guestViewConfig model) guestModel
 
-                Nothing ->
-                    text ""
+            Nothing ->
+                case Screen.local model.screen of
+                    Just localModel ->
+                        LocalTable.view (localViewConfig model) localModel
 
-        else if Screen.isLocalPlay model.screen then
-            case Screen.local model.screen of
-                Just localModel ->
-                    LocalTable.view (localViewConfig model) localModel
+                    Nothing ->
+                        case Screen.host model.screen of
+                            Just hostModel ->
+                                HostTable.view (hostViewConfig model) hostModel
 
-                Nothing ->
-                    text ""
+                            Nothing ->
+                                text ""
 
-        else
-            case Screen.match model.screen of
-                Just m ->
-                    TableView.view (tableConfig model) { match = m, chrome = tableChrome model }
-
-                Nothing ->
-                    text ""
-
-    else if isOnlineGuest model then
+    else if Screen.isGuestPlay model.screen then
         Over.viewGuest overGuestConfig (overGuestState model)
 
     else
