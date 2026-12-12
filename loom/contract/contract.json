@@ -1,0 +1,51 @@
+{
+  "version": 0,
+  "attributes": {
+    "scope": "data-scope",
+    "part": "data-part"
+  },
+  "conditions": {
+    "hover": { "kind": "ambient", "media": "(hover: hover)", "selector": "&:hover:not([data-disabled])" },
+    "active": { "kind": "ambient", "selector": "&:active:not([data-disabled])" },
+    "focusVisible": { "kind": "ambient", "selector": "&:focus-visible" },
+    "rtl": { "kind": "ambient", "selector": "&:dir(rtl)" },
+    "reducedMotion": { "kind": "ambient", "media": "(prefers-reduced-motion: reduce)" },
+    "forcedColors": { "kind": "ambient", "media": "(forced-colors: active)" },
+    "disabled": { "kind": "state", "selector": "&[data-disabled]" },
+    "selected": { "kind": "state", "selector": "&[data-selected]" },
+    "open": { "kind": "state", "selector": "&:is([data-open], :popover-open, [open])" },
+    "highlighted": { "kind": "state", "selector": "&[data-highlighted]" },
+    "horizontal": { "kind": "state", "selector": "&[data-orientation=horizontal]" },
+    "vertical": { "kind": "state", "selector": "&[data-orientation=vertical]" }
+  },
+  "components": {
+    "button": {
+      "parts": {
+        "root": { "interactive": true, "emits": ["disabled"] }
+      }
+    },
+    "tabs": {
+      "parts": {
+        "root": { "interactive": false, "emits": ["horizontal", "vertical"] },
+        "list": { "interactive": false, "emits": ["horizontal", "vertical"] },
+        "trigger": { "interactive": true, "emits": ["selected", "disabled", "horizontal", "vertical"] },
+        "panel": { "interactive": false, "emits": ["selected", "horizontal", "vertical"] }
+      }
+    },
+    "popover": {
+      "parts": {
+        "trigger": { "interactive": true, "emits": [] },
+        "popup": { "interactive": false, "emits": ["open"] }
+      }
+    },
+    "dialog": {
+      "parts": {
+        "trigger": { "interactive": true, "emits": [] },
+        "popup": { "interactive": false, "emits": ["open"] },
+        "title": { "interactive": false, "emits": [] },
+        "description": { "interactive": false, "emits": [] },
+        "close": { "interactive": true, "emits": [] }
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+packages:
+  - contract
+  - packages/*
+  - examples/*
+
+onlyBuiltDependencies:
+  - elm
+  - elm-format
