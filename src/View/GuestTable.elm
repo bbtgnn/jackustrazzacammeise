@@ -20,7 +20,7 @@ import Local.Settings exposing (Settings)
 import Local.Ui as Ui
 import Online.Guest as Guest
 import Online.Protocol as Protocol
-import View.Shared as Shared
+import Page.Table.Shared as Shared
 
 
 type alias ConnSlice =

@@ -14,7 +14,6 @@ import Json.Decode as Decode
 import Local.Fx as Fx
 import Local.Session as Session
 import Local.Settings as Settings exposing (Settings, Speed(..))
-import Local.Table as Table
 import Local.Ui as Ui
 import Online.Connection as Conn exposing (Connection, Event(..), Role(..))
 import Online.Guest as Guest
@@ -24,6 +23,7 @@ import Online.HostTable as HostTable
 import Online.Protocol as Protocol
 import Page.Lobby as Lobby
 import Page.Setup as Setup
+import Page.Table.Local as LocalTable
 import Ports
 import Process
 import Task
@@ -104,6 +104,7 @@ type alias Wire =
 type Msg
     = SetupMsg Setup.Msg
     | LobbyMsg Lobby.Msg
+    | LocalMsg LocalTable.Msg
     | SettingsLoaded Decode.Value
     | GotSeed Time.Posix
     | SetSpeed Speed
@@ -483,6 +484,9 @@ updateWork msg model =
         LobbyMsg lobbyMsg ->
             handleLobbyMsg lobbyMsg model
 
+        LocalMsg localMsg ->
+            handleLocalMsg localMsg model
+
         SettingsLoaded value ->
             case Decode.decodeValue Settings.decoder value of
                 Ok s ->
@@ -536,17 +540,11 @@ updateWork msg model =
                         Cmd.none
             in
             if Screen.isLocalPlay model.screen && auto then
-                case Screen.match model.screen of
-                    Just m ->
-                        let
-                            ( m2, cmd ) =
-                                applyLocal next
-                                    (Table.update Table.AutoKick (localConfig next) m (localState next))
-                        in
-                        ( m2, Cmd.batch [ save, guestAct, cmd ] )
-
-                    Nothing ->
-                        ( next, Cmd.batch [ save, guestAct ] )
+                let
+                    ( m2, cmd ) =
+                        handleLocalMsg LocalTable.AutoKick next
+                in
+                ( m2, Cmd.batch [ save, guestAct, cmd ] )
 
             else if Screen.isHostPlay next.screen then
                 -- Mirror peer DoAuto: binding/`au` changes Broadcast even when AutoKick is a no-op.
@@ -591,13 +589,7 @@ updateWork msg model =
                     (GuestTable.update GuestTable.HumanTap (guestConfig model) model.guest (guestState model))
 
             else if Screen.isLocalPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyLocal model
-                            (Table.update Table.HumanTap (localConfig model) m (localState model))
-
-                    Nothing ->
-                        ( model, Cmd.none )
+                handleLocalMsg LocalTable.HumanTap model
 
             else if Screen.isHostPlay model.screen then
                 case Screen.match model.screen of
@@ -615,15 +607,6 @@ updateWork msg model =
             if sid /= model.scheduleId then
                 ( model, Cmd.none )
 
-            else if Screen.isLocalPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyLocal model
-                            (Table.update (Table.Scheduled sid) (localConfig model) m (localState model))
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
             else if Screen.isHostPlay model.screen then
                 case Screen.match model.screen of
                     Just m ->
@@ -640,15 +623,6 @@ updateWork msg model =
             if isOnlineGuest model then
                 applyGuest model
                     (GuestTable.update (GuestTable.Clock dt) (guestConfig model) model.guest (guestState model))
-
-            else if Screen.isLocalPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyLocal model
-                            (Table.update (Table.Clock dt) (localConfig model) m (localState model))
-
-                    Nothing ->
-                        ( model, Cmd.none )
 
             else if Screen.isHostPlay model.screen then
                 case Screen.match model.screen of
@@ -671,6 +645,9 @@ updateWork msg model =
                     ( { model | menuOpen = True, motion = animateModal model.motion }
                     , focusId (Ui.dialogSpec "pause-title").focusId
                     )
+
+            else if Screen.isLocalPlay model.screen then
+                handleLocalMsg LocalTable.PauseMenu model
 
             else if not (Screen.isTable model.screen) || Screen.match model.screen == Nothing then
                 ( model, Cmd.none )
@@ -710,31 +687,14 @@ updateWork msg model =
                         ( model, Cmd.none )
 
             else
-                let
-                    next =
-                        { model
-                            | paused = True
-                            , menuOpen = True
-                            , afkLeft = Just (toFloat Match.afkMs)
-                            , log = pushLog "Pausa (max 10 secondi)." model.log
-                            , motion = animateModal model.motion
-                        }
-                in
-                ( next, focusId (Ui.dialogSpec "pause-title").focusId )
+                ( model, Cmd.none )
 
         Resume ->
             if isOnlineGuest model then
                 ( { model | menuOpen = False }, guestEmit Protocol.Resume )
 
             else if Screen.isLocalPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyLocal { model | menuOpen = False }
-                            (Table.update (Table.Resume False) (localConfig { model | menuOpen = False }) m (localState model))
-                            |> withFocus Ui.pauseFocusRestore
-
-                    Nothing ->
-                        ( { model | menuOpen = False }, Cmd.none )
+                handleLocalMsg (LocalTable.Resume False) model
 
             else if Screen.isHostPlay model.screen then
                 case Screen.match model.screen of
@@ -778,7 +738,7 @@ updateWork msg model =
                 ( model, guestEmit (Protocol.Pick idx) )
 
             else if Screen.isLocalPlay model.screen then
-                localAnswer (PickFromTarget idx) model
+                handleLocalMsg (LocalTable.PickTarget idx) model
 
             else
                 hostAnswer (PickFromTarget idx) model
@@ -788,7 +748,7 @@ updateWork msg model =
                 ( model, guestEmit (Protocol.Reg idx) )
 
             else if Screen.isLocalPlay model.screen then
-                localAnswer (PlayDrawn idx) model
+                handleLocalMsg (LocalTable.PlayDrawnCard idx) model
 
             else
                 hostAnswer (PlayDrawn idx) model
@@ -806,6 +766,9 @@ updateWork msg model =
                         else
                             ( { model | swapSel = Nothing }, guestEmit (Protocol.Swap a j) )
 
+            else if Screen.isLocalPlay model.screen then
+                handleLocalMsg (LocalTable.SwapToggle j) model
+
             else
                 case model.swapSel of
                     Nothing ->
@@ -815,9 +778,6 @@ updateWork msg model =
                         if a == j then
                             ( { model | swapSel = Nothing }, Cmd.none )
 
-                        else if Screen.isLocalPlay model.screen then
-                            localAnswer (SwapSeats a j) { model | swapSel = Nothing }
-
                         else
                             hostAnswer (SwapSeats a j) { model | swapSel = Nothing }
 
@@ -826,7 +786,7 @@ updateWork msg model =
                 ( { model | swapSel = Nothing }, guestEmit Protocol.Done )
 
             else if Screen.isLocalPlay model.screen then
-                localAnswer Done { model | swapSel = Nothing }
+                handleLocalMsg LocalTable.SwapFinish model
 
             else
                 hostAnswer Done { model | swapSel = Nothing }
@@ -946,17 +906,7 @@ updateWork msg model =
 
         FxClear gen ->
             if Screen.isLocalPlay model.screen then
-                case Screen.match model.screen of
-                    Just m ->
-                        applyLocal model
-                            (Table.update (Table.ClearFx gen) (localConfig model) m (localState model))
-
-                    Nothing ->
-                        if gen /= model.fxGen then
-                            ( model, Cmd.none )
-
-                        else
-                            ( { model | fxOverlay = Fx.emptyOverlay }, Cmd.none )
+                handleLocalMsg (LocalTable.ClearFx gen) model
 
             else if Screen.isHostPlay model.screen then
                 case Screen.match model.screen of
@@ -1149,97 +1099,95 @@ enterLobbyScreen model =
 beginMatch : Work -> ( Work, Cmd Msg )
 beginMatch model =
     let
-        ( m0, st, effects ) =
-            Table.begin (localConfig model)
+        cfg =
+            localPageConfig model
+
+        ( localModel, effects ) =
+            LocalTable.begin cfg model.seed
+
+        ( local1, cmd ) =
+            -- begin returns effects; map them the same way update does
+            ( localModel, localEffectsToCmd effects )
     in
-    applyLocalEnter { model | menuOpen = False } ( m0, st, effects )
+    applyLocalPage { model | menuOpen = False } Nothing local1 cmd
 
 
-localConfig : Work -> Table.Config
-localConfig model =
+handleLocalMsg : LocalTable.Msg -> Work -> ( Work, Cmd Msg )
+handleLocalMsg localMsg model =
+    case Screen.local model.screen of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just local0 ->
+            let
+                ( local1, cmd ) =
+                    LocalTable.update localMsg (localPageConfig model) local0
+            in
+            applyLocalPage model (Just local0) local1 cmd
+
+
+localPageConfig : Work -> LocalTable.Config
+localPageConfig model =
     { settings = model.settings
-    , menuOpen = model.menuOpen
-    , seed = model.seed
-    , scheduleId = model.scheduleId
-    , fxGen = model.fxGen
     , autoForSeat = \i -> seatIsAuto model i
     }
 
 
-localState : Work -> Table.State
-localState model =
-    { paused = model.paused
-    , tLeft = model.tLeft
-    , scheduleId = model.scheduleId
-    , afkLeft = model.afkLeft
-    , winnerName = model.winnerName
-    , fxOverlay = model.fxOverlay
-    , fxGen = model.fxGen
-    , slapId = model.slapId
-    , log = model.log
-    , swapSel = model.swapSel
-    , seed = model.seed
-    }
+localEffectsToCmd : List LocalTable.Effect -> Cmd LocalTable.Msg
+localEffectsToCmd effects =
+    effects
+        |> List.map
+            (\e ->
+                case e of
+                    LocalTable.Schedule sid ms ->
+                        Process.sleep (toFloat ms)
+                            |> Task.perform (\_ -> LocalTable.Scheduled sid)
+
+                    LocalTable.Media vals ->
+                        vals
+                            |> List.map Ports.mediaCmd
+                            |> Cmd.batch
+
+                    LocalTable.Focus id ->
+                        Task.attempt (\_ -> LocalTable.FocusNoOp) (Dom.focus id)
+
+                    LocalTable.SleepClearFx gen ms ->
+                        Process.sleep (toFloat ms)
+                            |> Task.perform (\_ -> LocalTable.ClearFx gen)
+            )
+        |> Cmd.batch
 
 
-localAnswer : Answer -> Work -> ( Work, Cmd Msg )
-localAnswer ans model =
-    case Screen.match model.screen of
-        Just m ->
-            applyLocal model
-                (Table.update (Table.Answer ans) (localConfig model) m (localState model))
-
-        Nothing ->
-            ( model, Cmd.none )
-
-
-applyLocalEnter : Work -> ( Match.Match, Table.State, List Table.Effect ) -> ( Work, Cmd Msg )
-applyLocalEnter model ( m, st, effects ) =
-    applyLocalWith
-        (\scr -> Screen.enterLocal m (workBag model) scr |> Maybe.withDefault scr)
-        model
-        ( m, st, effects )
-
-
-applyLocal : Work -> ( Match.Match, Table.State, List Table.Effect ) -> ( Work, Cmd Msg )
-applyLocal model ( m, st, effects ) =
-    applyLocalWith
-        (\app -> Screen.syncMatch m app |> Maybe.withDefault (Screen.putMatch m app))
-        model
-        ( m, st, effects )
-
-
-applyLocalWith :
-    (Screen.Screen -> Screen.Screen)
-    -> Work
-    -> ( Match.Match, Table.State, List Table.Effect )
-    -> ( Work, Cmd Msg )
-applyLocalWith putApp model ( m, st, effects ) =
+applyLocalPage : Work -> Maybe LocalTable.Model -> LocalTable.Model -> Cmd LocalTable.Msg -> ( Work, Cmd Msg )
+applyLocalPage model prevLocal local1 cmd =
     let
         prevPrompt =
-            Screen.match model.screen
-                |> Maybe.andThen Match.prompt
+            Maybe.andThen (Match.prompt << .match) prevLocal
 
         promptAppeared =
-            prevPrompt == Nothing && Match.prompt m /= Nothing
+            prevPrompt == Nothing && Match.prompt local1.match /= Nothing
 
         over =
-            Match.isOver m
+            Match.isOver local1.match
+
+        prevOverlay =
+            Maybe.map .fxOverlay prevLocal
+                |> Maybe.withDefault Fx.emptyOverlay
 
         overlay =
-            st.fxOverlay
+            local1.fxOverlay
 
         motion =
             model.motion
                 |> (\ms ->
-                        if overlay.toast /= Nothing && overlay.toast /= model.fxOverlay.toast then
+                        if overlay.toast /= Nothing && overlay.toast /= prevOverlay.toast then
                             animateToast ms
 
                         else
                             ms
                    )
                 |> (\ms ->
-                        if overlay.shout /= Nothing && overlay.shout /= model.fxOverlay.shout then
+                        if overlay.shout /= Nothing && overlay.shout /= prevOverlay.shout then
                             animateShout ms
 
                         else
@@ -1252,49 +1200,36 @@ applyLocalWith putApp model ( m, st, effects ) =
                         else
                             ms
                    )
+                |> (\ms ->
+                        let
+                            wasOpen =
+                                Maybe.map .menuOpen prevLocal |> Maybe.withDefault False
+                        in
+                        if local1.menuOpen && not wasOpen then
+                            animateModal ms
+
+                        else
+                            ms
+                   )
+
+        putScreen scr =
+            case prevLocal of
+                Nothing ->
+                    Screen.enterLocal local1 (workBag model) scr
+                        |> Maybe.withDefault scr
+
+                Just _ ->
+                    Screen.syncLocal local1 scr
+                        |> Maybe.withDefault (Screen.putLocal local1 scr)
 
         next =
             { model
-                | screen = putApp model.screen
-                , paused = st.paused
-                , tLeft = st.tLeft
-                , scheduleId = st.scheduleId
-                , afkLeft = st.afkLeft
-                , winnerName = st.winnerName
-                , fxOverlay = st.fxOverlay
-                , fxGen = st.fxGen
-                , slapId = st.slapId
-                , log = st.log
-                , swapSel = st.swapSel
-                , seed = st.seed
+                | screen = putScreen model.screen
+                , seed = local1.seed
                 , motion = motion
             }
     in
-    ( next, mapLocalEffects effects )
-
-
-mapLocalEffects : List Table.Effect -> Cmd Msg
-mapLocalEffects effects =
-    effects
-        |> List.map
-            (\e ->
-                case e of
-                    Table.Schedule sid ms ->
-                        schedule sid ms
-
-                    Table.Media vals ->
-                        vals
-                            |> List.map Ports.mediaCmd
-                            |> Cmd.batch
-
-                    Table.Focus id ->
-                        focusId id
-
-                    Table.SleepClearFx gen ms ->
-                        Process.sleep (toFloat ms)
-                            |> Task.perform (\_ -> FxClear gen)
-            )
-        |> Cmd.batch
+    ( next, Cmd.map LocalMsg cmd )
 
 
 hostConfig : Work -> HostTable.Config
@@ -2594,7 +2529,15 @@ subscriptionsWork model =
 
             Nothing ->
                 Sub.none
-        , if Screen.isTable model.screen || model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
+        , if Screen.isTable model.screen then
+            case Screen.local model.screen of
+                Just localModel ->
+                    Sub.map LocalMsg (LocalTable.subscriptions localModel)
+
+                Nothing ->
+                    Browser.Events.onAnimationFrameDelta Clock
+
+          else if model.paused || (isOnlineGuest model && model.guest.snap /= Nothing) then
             Browser.Events.onAnimationFrameDelta Clock
 
           else
@@ -2611,13 +2554,18 @@ subscriptionsWork model =
 -- VIEW
 
 
-tableRole : Work -> TableView.Role
-tableRole model =
-    if isOnlineHost model then
-        TableView.Host
-
-    else
-        TableView.Local
+localViewConfig : Work -> LocalTable.ViewConfig Msg
+localViewConfig model =
+    { toMsg = LocalMsg
+    , setSpeed = SetSpeed
+    , setAuto = SetAuto
+    , quitToSetup = QuitToSetup
+    , motionMsg = MotionMsg
+    , settings = model.settings
+    , motion = model.motion
+    , reducedMotion = model.reducedMotion
+    , autoForSeat = \i -> seatIsAuto model i
+    }
 
 
 tableChrome : Work -> TableView.Chrome
@@ -2633,7 +2581,7 @@ tableChrome model =
     , motion = model.motion
     , reducedMotion = model.reducedMotion
     , settings = model.settings
-    , role = tableRole model
+    , role = TableView.Host
     , mode = model.mode
     }
 
@@ -2643,12 +2591,7 @@ tableConfig model =
     { humanTap = HumanTap
     , pauseMenu = PauseMenu
     , resume = Resume
-    , quitOrLeave =
-        if model.mode == Setup.Online then
-            LeaveTable
-
-        else
-            QuitToSetup
+    , quitOrLeave = LeaveTable
     , pickTarget = PickTarget
     , playDrawn = PlayDrawnCard
     , swapToggle = SwapToggle
@@ -2716,15 +2659,28 @@ overMatchConfig model =
 
 overMatchState : Work -> Over.MatchState
 overMatchState model =
-    { winnerName = model.winnerName
-    , match = Screen.match model.screen
-    , isHost = isOnlineHost model
-    , mode = model.mode
-    , fxOverlay = model.fxOverlay
-    , motion = model.motion
-    , reducedMotion = model.reducedMotion
-    , settingsTk = model.settings.tk
-    }
+    case Screen.local model.screen of
+        Just localModel ->
+            { winnerName = localModel.winnerName
+            , match = Just localModel.match
+            , isHost = False
+            , mode = Setup.Local
+            , fxOverlay = localModel.fxOverlay
+            , motion = model.motion
+            , reducedMotion = model.reducedMotion
+            , settingsTk = model.settings.tk
+            }
+
+        Nothing ->
+            { winnerName = model.winnerName
+            , match = Screen.match model.screen
+            , isHost = isOnlineHost model
+            , mode = model.mode
+            , fxOverlay = model.fxOverlay
+            , motion = model.motion
+            , reducedMotion = model.reducedMotion
+            , settingsTk = model.settings.tk
+            }
 
 
 overGuestConfig : Over.GuestConfig Msg
@@ -2817,6 +2773,14 @@ viewWork model =
             case Screen.snapshot model.screen of
                 Just snap ->
                     GuestTableView.view guestTableConfig (guestTableState model snap)
+
+                Nothing ->
+                    text ""
+
+        else if Screen.isLocalPlay model.screen then
+            case Screen.local model.screen of
+                Just localModel ->
+                    LocalTable.view (localViewConfig model) localModel
 
                 Nothing ->
                     text ""

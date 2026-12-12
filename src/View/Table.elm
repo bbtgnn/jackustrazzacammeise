@@ -20,7 +20,7 @@ import Local.Session as Session
 import Local.Settings as Settings exposing (Settings, Speed)
 import Local.Ui as Ui
 import Page.Setup as Setup
-import View.Shared as Shared
+import Page.Table.Shared as Shared
 
 
 type Role

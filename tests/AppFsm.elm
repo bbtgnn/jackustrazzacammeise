@@ -9,6 +9,7 @@ import Expect
 import Online.Protocol as Protocol exposing (Snapshot)
 import Page.Lobby as Lobby
 import Page.Setup as Setup
+import Page.Table.Local as LocalTable
 import Screen exposing (Event(..), TablePlay(..))
 import Test exposing (Test, describe, test)
 
@@ -81,9 +82,14 @@ sampleLobby =
     { l | onlineCode = "abcd" }
 
 
+sampleLocal : LocalTable.Model
+sampleLocal =
+    LocalTable.withMatch sampleMatch
+
+
 tableLocal : Screen.TableModel
 tableLocal =
-    { play = Local sampleMatch, bag = sampleBag }
+    { play = Local sampleLocal, bag = sampleBag }
 
 
 tests : Test
@@ -270,16 +276,20 @@ tests =
                 let
                     ended =
                         { sampleMatch | over = True }
+
+                    endedLocal =
+                        LocalTable.withMatch ended
                 in
                 case
                     Screen.setup sampleSetup
                         |> Screen.step (EnterTable tableLocal)
-                        |> Maybe.andThen (Screen.step (FinishWith { play = Local ended, bag = sampleBag }))
+                        |> Maybe.andThen (Screen.step (FinishWith { play = Local endedLocal, bag = sampleBag }))
                 of
                     Just screen ->
                         Expect.all
                             [ \_ -> Expect.equal True (Screen.isOver screen)
                             , \_ -> Expect.equal (Just ended) (Screen.match screen)
+                            , \_ -> Expect.equal (Just endedLocal) (Screen.local screen)
                             ]
                             ()
 
@@ -290,16 +300,20 @@ tests =
                 let
                     bumped =
                         { sampleMatch | next = 1 }
+
+                    bumpedLocal =
+                        LocalTable.withMatch bumped
                 in
                 case
                     Screen.setup sampleSetup
                         |> Screen.step (EnterTable tableLocal)
-                        |> Maybe.andThen (Screen.step (UpdateTable { play = Local bumped, bag = sampleBag }))
+                        |> Maybe.andThen (Screen.step (UpdateTable { play = Local bumpedLocal, bag = sampleBag }))
                 of
                     Just screen ->
                         Expect.all
                             [ \_ -> Expect.equal True (Screen.isTable screen)
                             , \_ -> Expect.equal (Just bumped) (Screen.match screen)
+                            , \_ -> Expect.equal (Just bumpedLocal) (Screen.local screen)
                             ]
                             ()
 
@@ -334,7 +348,7 @@ tests =
                 Expect.equal Nothing (Screen.quit sampleSetup (Screen.setup sampleSetup))
         , test "illegal Setup → Rematch is rejected" <|
             \_ ->
-                Expect.equal Nothing (Screen.rematchLocal sampleMatch sampleBag (Screen.setup sampleSetup))
+                Expect.equal Nothing (Screen.rematchLocal sampleLocal sampleBag (Screen.setup sampleSetup))
         , test "illegal Table → EnterTable is rejected" <|
             \_ ->
                 case Screen.step (EnterTable tableLocal) (Screen.setup sampleSetup) of
@@ -347,7 +361,7 @@ tests =
             \_ ->
                 case Screen.step (EnterTable tableLocal) (Screen.setup sampleSetup) of
                     Just table ->
-                        Expect.equal Nothing (Screen.rematchLocal sampleMatch sampleBag table)
+                        Expect.equal Nothing (Screen.rematchLocal sampleLocal sampleBag table)
 
                     Nothing ->
                         Expect.fail "enter table should work"

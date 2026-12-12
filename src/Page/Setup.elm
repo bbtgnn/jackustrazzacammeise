@@ -19,7 +19,7 @@ import Html as Html
 import Html.Attributes as Attr
 import Html.Events as Events
 import Local.Settings as Settings exposing (Settings, Speed)
-import View.Shared as Shared
+import Page.Table.Shared as Shared
 
 
 

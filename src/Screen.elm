@@ -19,6 +19,7 @@ module Screen exposing
     , isSetup
     , isTable
     , lobby
+    , local
     , mapLobby
     , mapOver
     , mapSetup
@@ -26,6 +27,7 @@ module Screen exposing
     , match
     , over
     , play
+    , putLocal
     , putMatch
     , putSnapshot
     , quit
@@ -36,6 +38,7 @@ module Screen exposing
     , snapshot
     , step
     , syncGuest
+    , syncLocal
     , syncMatch
     , table
     , tag
@@ -54,6 +57,7 @@ import Online.Host as Host
 import Online.Protocol as Protocol exposing (Snapshot)
 import Page.Lobby as Lobby
 import Page.Setup as Setup
+import Page.Table.Local as LocalTable
 import StateMachine exposing (Allowed, State(..), untag)
 
 
@@ -62,7 +66,7 @@ import StateMachine exposing (Allowed, State(..), untag)
 
 
 type TablePlay
-    = Local Match.Match
+    = Local LocalTable.Model
     | Host Match.Match
     | Guest Snapshot
 
@@ -225,9 +229,9 @@ enterLobby lobby_ =
     step (EnterLobby lobby_)
 
 
-enterLocal : Match.Match -> PlayBag -> Screen -> Maybe Screen
-enterLocal m bag =
-    step (EnterTable { play = Local m, bag = bag })
+enterLocal : LocalTable.Model -> PlayBag -> Screen -> Maybe Screen
+enterLocal localModel bag =
+    step (EnterTable { play = Local localModel, bag = bag })
 
 
 enterHost : Match.Match -> PlayBag -> Screen -> Maybe Screen
@@ -245,9 +249,9 @@ quit setup_ =
     step (QuitTo setup_)
 
 
-rematchLocal : Match.Match -> PlayBag -> Screen -> Maybe Screen
-rematchLocal m bag =
-    step (Rematch { play = Local m, bag = bag })
+rematchLocal : LocalTable.Model -> PlayBag -> Screen -> Maybe Screen
+rematchLocal localModel bag =
+    step (Rematch { play = Local localModel, bag = bag })
 
 
 rematchHost : Match.Match -> PlayBag -> Screen -> Maybe Screen
@@ -255,13 +259,21 @@ rematchHost m bag =
     step (Rematch { play = Host m, bag = bag })
 
 
+{-| Place Local model on Table/Over play; Table→Over when Match is finished.
+-}
+syncLocal : LocalTable.Model -> Screen -> Maybe Screen
+syncLocal localModel screen =
+    syncPlay (Local localModel) (Match.isOver localModel.match) screen
+
+
 {-| Update Local/Host Match; move Table→Over when the Match is finished.
+For Local, preserves chrome and only replaces Match inside the page model.
 -}
 syncMatch : Match.Match -> Screen -> Maybe Screen
 syncMatch m screen =
     case play screen of
-        Just (Local _) ->
-            syncPlay (Local m) (Match.isOver m) screen
+        Just (Local localModel) ->
+            syncPlay (Local { localModel | match = m }) (Match.isOver m) screen
 
         Just (Host _) ->
             syncPlay (Host m) (Match.isOver m) screen
@@ -450,11 +462,21 @@ play screen =
 match : Screen -> Maybe Match.Match
 match screen =
     case play screen of
-        Just (Local m) ->
-            Just m
+        Just (Local localModel) ->
+            Just localModel.match
 
         Just (Host m) ->
             Just m
+
+        _ ->
+            Nothing
+
+
+local : Screen -> Maybe LocalTable.Model
+local screen =
+    case play screen of
+        Just (Local localModel) ->
+            Just localModel
 
         _ ->
             Nothing
@@ -540,7 +562,41 @@ mapOver f screen =
             screen
 
 
+{-| Replace entire Local page model on Table/Over; no-op otherwise.
+-}
+putLocal : LocalTable.Model -> Screen -> Screen
+putLocal localModel screen =
+    case screen of
+        Table s ->
+            let
+                t =
+                    untag s
+            in
+            case t.play of
+                Local _ ->
+                    Table (State { t | play = Local localModel })
+
+                _ ->
+                    screen
+
+        Over s ->
+            let
+                t =
+                    untag s
+            in
+            case t.play of
+                Local _ ->
+                    Over (State { t | play = Local localModel })
+
+                _ ->
+                    screen
+
+        _ ->
+            screen
+
+
 {-| Replace Match inside Local/Host Table or Over; no-op otherwise.
+Local keeps chrome; only Match is swapped.
 -}
 putMatch : Match.Match -> Screen -> Screen
 putMatch m screen =
@@ -551,8 +607,8 @@ putMatch m screen =
                     untag s
             in
             case t.play of
-                Local _ ->
-                    Table (State { t | play = Local m })
+                Local localModel ->
+                    Table (State { t | play = Local { localModel | match = m } })
 
                 Host _ ->
                     Table (State { t | play = Host m })
@@ -566,8 +622,8 @@ putMatch m screen =
                     untag s
             in
             case t.play of
-                Local _ ->
-                    Over (State { t | play = Local m })
+                Local localModel ->
+                    Over (State { t | play = Local { localModel | match = m } })
 
                 Host _ ->
                     Over (State { t | play = Host m })

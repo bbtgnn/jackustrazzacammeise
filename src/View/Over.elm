@@ -18,7 +18,7 @@ import Html.Events as Events
 import Local.Fx as Fx
 import Local.Settings exposing (Speed)
 import Page.Setup as Setup
-import View.Shared as Shared
+import Page.Table.Shared as Shared
 
 
 type alias MatchState =

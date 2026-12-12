@@ -1,4 +1,4 @@
-module View.Shared exposing
+module Page.Table.Shared exposing
     ( afkCountdownBar
     , afkModalBar
     , dialogAttrs
