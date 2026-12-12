@@ -14,7 +14,8 @@ import Env exposing (Env)
 import Json.Decode as Decode
 import Local.Settings as Settings
 import Online.Connection as Conn exposing (Role(..))
-import Online.Runtime as Runtime
+import Online.GuestOut as GuestOut
+import Online.HostOut as HostOut
 import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Setup as Setup
@@ -162,7 +163,7 @@ handleLobby msgs lobbyMsg model =
                     ( { model1 | screen = Screen.setup { mode = Setup.Local, settings = model1.env.settings } }, mapped )
 
                 Lobby.StartOnlineMatch ->
-                    case Runtime.beginFromLobby (Sync.hostConfig model1) lobby1 model1.env.settings of
+                    case HostOut.beginFromLobby (Sync.hostConfig model1) lobby1 model1.env.settings of
                         Err status ->
                             if String.isEmpty status then
                                 ( model1, mapped )
@@ -230,7 +231,7 @@ handleOver msgs overMsg model =
                         Over.Host { host } ->
                             let
                                 ( host1, hcmd ) =
-                                    Runtime.rematchHost (Sync.hostConfig model1) model1.env.settings model1.env.seed host
+                                    HostOut.rematch (Sync.hostConfig model1) model1.env.settings model1.env.seed host
                             in
                             case Screen.rematchHost host1 model1.screen of
                                 Just screen ->
@@ -253,12 +254,12 @@ handlePeer msgs value model =
                         Just lobby ->
                             applyGuestOut msgs
                                 model
-                                (Runtime.handleGuestPeer (Sync.guestConfig model)
+                                (GuestOut.handlePeer (Sync.guestConfig model)
                                     model.env.settings
                                     model.env.seed
                                     msgs.hostGoneCheck
                                     value
-                                    (GuestTable.withSession (Runtime.sessionFromLobby lobby) GuestTable.emptyModel)
+                                    (GuestTable.withSession (GuestOut.sessionFromLobby lobby) GuestTable.emptyModel)
                                 )
 
                         Nothing ->
@@ -273,8 +274,8 @@ handlePeer msgs value model =
     else if Screen.isHostPlay model.screen then
         case Screen.host model.screen of
             Just host0 ->
-                case Runtime.handleHostPeer (Sync.hostConfig model) model.env.settings value host0 of
-                    Runtime.HostStay host1 cmd ->
+                case HostOut.handlePeer (Sync.hostConfig model) model.env.settings value host0 of
+                    HostOut.Stay host1 cmd ->
                         Sync.applyHost model (Just host0) host1 cmd msgs.host
 
             Nothing ->
@@ -285,7 +286,7 @@ handlePeer msgs value model =
             Just guest0 ->
                 applyGuestOut msgs
                     model
-                    (Runtime.handleGuestPeer (Sync.guestConfig model)
+                    (GuestOut.handlePeer (Sync.guestConfig model)
                         model.env.settings
                         model.env.seed
                         msgs.hostGoneCheck
@@ -324,7 +325,7 @@ leaveOnline model msgs =
         leaveCmd =
             case Conn.role connection of
                 Just Host ->
-                    Cmd.map msgs.host (Runtime.leaveCmds connection)
+                    Cmd.map msgs.host (HostOut.leaveCmds connection)
 
                 Just Guest ->
                     Ports.peerCmd Conn.encodeLeave
@@ -333,7 +334,7 @@ leaveOnline model msgs =
                     Cmd.none
 
         lobby =
-            Runtime.restoreLobby model.env.settings model.env.seed
+            Lobby.init { oname = model.env.settings.oname, seed = model.env.seed }
 
         nextScreen =
             if Screen.isLobby model.screen then
@@ -347,17 +348,17 @@ leaveOnline model msgs =
     ( { model | screen = nextScreen }, leaveCmd )
 
 
-applyGuestOut : Msgs msg -> Root -> Runtime.GuestOut msg -> ( Root, Cmd msg )
+applyGuestOut : Msgs msg -> Root -> GuestOut.Out msg -> ( Root, Cmd msg )
 applyGuestOut msgs model out =
     case out of
-        Runtime.GuestStay guest1 gcmd extra ->
+        GuestOut.Stay guest1 gcmd extra ->
             let
                 ( m2, cmd ) =
                     Sync.applyGuest model (Screen.guest model.screen) guest1 gcmd msgs.guest
             in
             ( m2, Cmd.batch [ cmd, extra ] )
 
-        Runtime.GuestToLobby lobby ->
+        GuestOut.ToLobby lobby ->
             case Screen.enterLobby lobby model.screen of
                 Just screen ->
                     ( { model | screen = screen }, Cmd.none )

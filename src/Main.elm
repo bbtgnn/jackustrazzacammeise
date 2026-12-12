@@ -10,8 +10,9 @@ import Html exposing (Html, text)
 import Json.Decode as Decode
 import Local.Settings as Settings exposing (Speed(..))
 import Online.Guest as OnlineGuest
+import Online.GuestOut as GuestOut
+import Online.HostOut as HostOut
 import Online.Protocol as Protocol
-import Online.Runtime as Runtime
 import Page.Lobby as Lobby
 import Page.Over as Over
 import Page.Route as Route
@@ -236,7 +237,7 @@ update msg model =
         HostHeartbeat posix ->
             case Screen.host model.screen of
                 Just host0 ->
-                    case Runtime.hostHeartbeat (Sync.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
+                    case HostOut.heartbeat (Sync.hostConfig model) (toFloat (Time.posixToMillis posix)) host0 of
                         Just ( host1, cmd ) ->
                             Sync.applyHost model (Just host0) host1 cmd HostMsg
 
@@ -252,15 +253,15 @@ update msg model =
         HostGoneCheck token ->
             case Screen.guest model.screen of
                 Just guest0 ->
-                    case Runtime.checkGuestHostGone model.env.settings model.env.seed token guest0 of
-                        Runtime.GuestStay g1 gcmd extra ->
+                    case GuestOut.checkHostGone model.env.settings model.env.seed token guest0 of
+                        GuestOut.Stay g1 gcmd extra ->
                             let
                                 ( m2, cmd ) =
                                     Sync.applyGuest model (Just guest0) g1 gcmd GuestMsg
                             in
                             ( m2, Cmd.batch [ cmd, extra ] )
 
-                        Runtime.GuestToLobby lobby ->
+                        GuestOut.ToLobby lobby ->
                             ( { model
                                 | screen =
                                     Screen.enterLobby lobby model.screen

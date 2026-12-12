@@ -1,19 +1,14 @@
-module Online.Runtime exposing
-    ( GuestOut(..)
-    , HostOut(..)
+module Online.HostOut exposing
+    ( Out(..)
     , beginFromLobby
-    , checkGuestHostGone
-    , guestClosedLobby
-    , handleGuestPeer
-    , handleHostPeer
-    , hostHeartbeat
+    , handlePeer
+    , heartbeat
     , leaveCmds
-    , rematchHost
-    , restoreLobby
-    , sessionFromLobby
+    , rematch
     )
 
-{-| Host/Guest peer runtime outside Main: acts, presence, st, leave, rematch, heartbeat.
+{-| Host-authoritative online I/O: begin/rematch/leave, peer acts, presence, heartbeat.
+Route crosses `Out` only for the host role.
 -}
 
 import Domain.Match as Match
@@ -21,14 +16,11 @@ import Json.Decode as Decode
 import Local.Session as Session
 import Local.Settings as Settings exposing (Settings)
 import Online.Connection as Conn exposing (Event(..), Role(..))
-import Online.Guest as Guest
 import Online.Host as Host
 import Online.Protocol as Protocol
 import Page.Lobby as Lobby
-import Page.Table.Guest as GuestTable
 import Page.Table.Host as HostTable
 import Ports
-import Process
 import Task
 import Time
 
@@ -37,49 +29,8 @@ import Time
 -- OUT
 
 
-type HostOut
-    = HostStay HostTable.Model (Cmd HostTable.Msg)
-
-
-type GuestOut msg
-    = GuestStay GuestTable.Model (Cmd GuestTable.Msg) (Cmd msg)
-    | GuestToLobby Lobby.Model
-
-
-
--- SESSION
-
-
-sessionFromLobby : Lobby.Model -> HostTable.Session
-sessionFromLobby l =
-    { connection = l.connection
-    , onlineCode = l.onlineCode
-    , onlineStatus = l.onlineStatus
-    , hostRetries = l.hostRetries
-    , remoteHostId = l.remoteHostId
-    , hostGoneArmed = l.hostGoneArmed
-    , hostGoneCheck = l.hostGoneCheck
-    }
-
-
-sessionFromGuest : GuestTable.Model -> GuestTable.Session
-sessionFromGuest =
-    GuestTable.sessionOf
-
-
-displayName : Settings -> String
-displayName settings =
-    Conn.trimDisplayName settings.oname
-
-
-pushLog : String -> List String -> List String
-pushLog line log =
-    List.take 30 (line :: log)
-
-
-guestStay : GuestTable.Model -> Cmd GuestTable.Msg -> GuestOut msg
-guestStay model cmd =
-    GuestStay model cmd Cmd.none
+type Out
+    = Stay HostTable.Model (Cmd HostTable.Msg)
 
 
 
@@ -144,8 +95,8 @@ beginFromLobby cfg lobby settings =
             Ok (HostTable.effectsToCmd cfg host0 effects)
 
 
-rematchHost : HostTable.Config -> Settings -> Int -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
-rematchHost cfg settings seed host0 =
+rematch : HostTable.Config -> Settings -> Int -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
+rematch cfg settings seed host0 =
     let
         present =
             Conn.peers host0.connection |> List.map .peer
@@ -195,50 +146,12 @@ leaveCmds connection =
             Cmd.none
 
 
-restoreLobby : Settings -> Int -> Lobby.Model
-restoreLobby settings seed =
-    Lobby.init { oname = settings.oname, seed = seed }
-
-
-guestClosedLobby : Settings -> Int -> GuestTable.Model -> String -> Lobby.Model
-guestClosedLobby settings seed guestModel status =
-    let
-        wire =
-            sessionFromGuest guestModel
-
-        lobby0 =
-            Lobby.init { oname = settings.oname, seed = seed }
-
-        conn =
-            case Conn.step HostDeparted wire.connection of
-                Just gone ->
-                    gone
-
-                Nothing ->
-                    case Conn.step SnapshotClosed wire.connection of
-                        Just gone ->
-                            gone
-
-                        Nothing ->
-                            wire.connection
-    in
-    { lobby0
-        | connection = conn
-        , onlineStatus = status
-        , onlineCode = wire.onlineCode
-        , hostGoneCheck = wire.hostGoneCheck + 1
-        , remoteHostId = Nothing
-        , hostGoneArmed = False
-        , guest = Guest.init
-    }
-
-
 
 -- HEARTBEAT
 
 
-hostHeartbeat : HostTable.Config -> Float -> HostTable.Model -> Maybe ( HostTable.Model, Cmd HostTable.Msg )
-hostHeartbeat cfg nowMs host0 =
+heartbeat : HostTable.Config -> Float -> HostTable.Model -> Maybe ( HostTable.Model, Cmd HostTable.Msg )
+heartbeat cfg nowMs host0 =
     if Conn.role host0.connection /= Just Host then
         Nothing
 
@@ -250,44 +163,44 @@ hostHeartbeat cfg nowMs host0 =
 
 
 
--- HOST PEER
+-- PEER
 
 
-handleHostPeer : HostTable.Config -> Settings -> Decode.Value -> HostTable.Model -> HostOut
-handleHostPeer cfg settings value host0 =
+handlePeer : HostTable.Config -> Settings -> Decode.Value -> HostTable.Model -> Out
+handlePeer cfg settings value host0 =
     case Decode.decodeValue (Decode.field "t" Decode.string) value of
         Ok "act" ->
             case Decode.decodeValue Host.decodeActMsg value of
                 Ok msg ->
                     let
                         ( h1, cmd ) =
-                            handleHostAct cfg msg.peer msg.action host0
+                            handleAct cfg msg.peer msg.action host0
                     in
-                    HostStay h1 cmd
+                    Stay h1 cmd
 
                 Err _ ->
-                    HostStay host0 Cmd.none
+                    Stay host0 Cmd.none
 
         Ok "peers" ->
-            handleHostPeersWire cfg value host0
+            handlePeersWire cfg value host0
 
         Ok "st" ->
-            HostStay host0 Cmd.none
+            Stay host0 Cmd.none
 
         _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Err _ ->
-                    HostStay host0 Cmd.none
+                    Stay host0 Cmd.none
 
                 Ok event ->
                     case event of
                         JoinFailed err ->
-                            handleHostJoinFailed settings err host0
+                            handleJoinFailed settings err host0
 
                         Joined peerId ->
                             case Conn.step (Joined peerId) host0.connection of
                                 Just lobbyConn ->
-                                    HostStay
+                                    Stay
                                         (HostTable.withSession
                                             { connection = lobbyConn
                                             , onlineCode = host0.onlineCode
@@ -302,12 +215,12 @@ handleHostPeer cfg settings value host0 =
                                         (Task.perform (\p -> HostTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now)
 
                                 Nothing ->
-                                    HostStay host0 Cmd.none
+                                    Stay host0 Cmd.none
 
                         PeersChanged list ->
                             case Conn.step (PeersChanged list) host0.connection of
                                 Just next ->
-                                    HostStay
+                                    Stay
                                         (HostTable.withSession
                                             (let
                                                 s =
@@ -320,7 +233,7 @@ handleHostPeer cfg settings value host0 =
                                         Cmd.none
 
                                 Nothing ->
-                                    HostStay host0 Cmd.none
+                                    Stay host0 Cmd.none
 
                         Leave ->
                             case
@@ -328,7 +241,7 @@ handleHostPeer cfg settings value host0 =
                                     |> Maybe.andThen (Conn.step Reset)
                             of
                                 Just idleConn ->
-                                    HostStay
+                                    Stay
                                         (HostTable.withSession
                                             { connection = idleConn
                                             , onlineCode = host0.onlineCode
@@ -343,21 +256,21 @@ handleHostPeer cfg settings value host0 =
                                         Cmd.none
 
                                 Nothing ->
-                                    HostStay host0 Cmd.none
+                                    Stay host0 Cmd.none
 
                         _ ->
-                            HostStay host0 Cmd.none
+                            Stay host0 Cmd.none
 
 
-handleHostPeersWire : HostTable.Config -> Decode.Value -> HostTable.Model -> HostOut
-handleHostPeersWire cfg value host0 =
+handlePeersWire : HostTable.Config -> Decode.Value -> HostTable.Model -> Out
+handlePeersWire cfg value host0 =
     case Decode.decodeValue Host.decodePeersDelta value of
         Err _ ->
             case Decode.decodeValue Conn.decodePeerEvent value of
                 Ok (PeersChanged list) ->
                     case Conn.step (PeersChanged list) host0.connection of
                         Just next ->
-                            HostStay
+                            Stay
                                 (HostTable.withSession
                                     (let
                                         s =
@@ -370,15 +283,15 @@ handleHostPeersWire cfg value host0 =
                                 Cmd.none
 
                         Nothing ->
-                            HostStay host0 Cmd.none
+                            Stay host0 Cmd.none
 
                 _ ->
-                    HostStay host0 Cmd.none
+                    Stay host0 Cmd.none
 
         Ok delta ->
             case Conn.step (PeersChanged delta.peers) host0.connection of
                 Nothing ->
-                    HostStay host0 Cmd.none
+                    Stay host0 Cmd.none
 
                 Just conn1 ->
                     let
@@ -395,16 +308,16 @@ handleHostPeersWire cfg value host0 =
                     if Conn.isInMatch conn1 then
                         let
                             ( h2, cmd ) =
-                                applyHostPresence cfg delta.left delta.rejoining host1
+                                applyPresence cfg delta.left delta.rejoining host1
                         in
-                        HostStay h2 cmd
+                        Stay h2 cmd
 
                     else
-                        HostStay host1 Cmd.none
+                        Stay host1 Cmd.none
 
 
-handleHostAct : HostTable.Config -> String -> Protocol.Action -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
-handleHostAct cfg peer action host0 =
+handleAct : HostTable.Config -> String -> Protocol.Action -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
+handleAct cfg peer action host0 =
     case Host.seatForPeer peer host0.bindings host0.match of
         Nothing ->
             ( host0, Cmd.none )
@@ -490,8 +403,8 @@ handleHostAct cfg peer action host0 =
                         HostTable.effectsToCmd cfg logged [ HostTable.Broadcast ]
 
 
-applyHostPresence : HostTable.Config -> List String -> List { peer : String, name : String, sameTab : Bool } -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
-applyHostPresence cfg left rejoining host0 =
+applyPresence : HostTable.Config -> List String -> List { peer : String, name : String, sameTab : Bool } -> HostTable.Model -> ( HostTable.Model, Cmd HostTable.Msg )
+applyPresence cfg left rejoining host0 =
     let
         afterLeft =
             List.foldl
@@ -567,8 +480,8 @@ applyHostPresence cfg left rejoining host0 =
         ( host1, Cmd.none )
 
 
-handleHostJoinFailed : Settings -> String -> HostTable.Model -> HostOut
-handleHostJoinFailed settings err host0 =
+handleJoinFailed : Settings -> String -> HostTable.Model -> Out
+handleJoinFailed settings err host0 =
     case ( Conn.role host0.connection, err ) of
         ( Just Host, "taken" ) ->
             if host0.hostRetries < 3 then
@@ -593,10 +506,10 @@ handleHostJoinFailed settings err host0 =
                             }
                             { host0 | seed = seed1 }
                 in
-                HostStay next (Ports.peerCmd (Conn.encodeJoin Host code name))
+                Stay next (Ports.peerCmd (Conn.encodeJoin Host code name))
 
             else
-                HostStay
+                Stay
                     (HostTable.withSession
                         { connection = Conn.idle
                         , onlineCode = host0.onlineCode
@@ -611,7 +524,7 @@ handleHostJoinFailed settings err host0 =
                     Cmd.none
 
         _ ->
-            HostStay
+            Stay
                 (HostTable.withSession
                     { connection = Conn.idle
                     , onlineCode = host0.onlineCode
@@ -627,271 +540,29 @@ handleHostJoinFailed settings err host0 =
 
 
 
--- GUEST PEER
+-- HELPERS
 
 
-handleGuestPeer : GuestTable.Config -> Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> GuestOut msg
-handleGuestPeer cfg settings seed hostGoneMsg value guest0 =
-    case Decode.decodeValue (Decode.field "t" Decode.string) value of
-        Ok "st" ->
-            handleGuestSt cfg settings seed value guest0
-
-        Ok "peers" ->
-            handleGuestPeersWire settings seed hostGoneMsg value guest0
-
-        Ok "act" ->
-            guestStay guest0 Cmd.none
-
-        _ ->
-            case Decode.decodeValue Conn.decodePeerEvent value of
-                Err _ ->
-                    guestStay guest0 Cmd.none
-
-                Ok event ->
-                    case event of
-                        JoinFailed err ->
-                            GuestToLobby
-                                (let
-                                    l =
-                                        guestClosedLobby settings seed guest0 (joinFailStatus err)
-                                 in
-                                 { l | connection = Conn.idle, hostRetries = 0 }
-                                )
-
-                        Joined peerId ->
-                            case Conn.step (Joined peerId) guest0.connection of
-                                Just lobbyConn ->
-                                    guestStay
-                                        (GuestTable.withSession
-                                            { connection = lobbyConn
-                                            , onlineCode = guest0.onlineCode
-                                            , onlineStatus = ""
-                                            , hostRetries = 0
-                                            , remoteHostId = guest0.remoteHostId
-                                            , hostGoneArmed = guest0.hostGoneArmed
-                                            , hostGoneCheck = guest0.hostGoneCheck
-                                            }
-                                            guest0
-                                        )
-                                        (Task.perform (\p -> GuestTable.PublishPresence (toFloat (Time.posixToMillis p))) Time.now)
-
-                                Nothing ->
-                                    guestStay guest0 Cmd.none
-
-                        PeersChanged list ->
-                            case Conn.step (PeersChanged list) guest0.connection of
-                                Just next ->
-                                    syncGuestWatch hostGoneMsg
-                                        (GuestTable.withSession
-                                            (let
-                                                s =
-                                                    GuestTable.sessionOf guest0
-                                             in
-                                             { s | connection = next }
-                                            )
-                                            guest0
-                                        )
-                                        list
-
-                                Nothing ->
-                                    guestStay guest0 Cmd.none
-
-                        Leave ->
-                            case
-                                Conn.step Leave guest0.connection
-                                    |> Maybe.andThen (Conn.step Reset)
-                            of
-                                Just idleConn ->
-                                    guestStay
-                                        (GuestTable.withSession
-                                            { connection = idleConn
-                                            , onlineCode = guest0.onlineCode
-                                            , onlineStatus = ""
-                                            , hostRetries = 0
-                                            , remoteHostId = guest0.remoteHostId
-                                            , hostGoneArmed = guest0.hostGoneArmed
-                                            , hostGoneCheck = guest0.hostGoneCheck
-                                            }
-                                            guest0
-                                        )
-                                        Cmd.none
-
-                                Nothing ->
-                                    guestStay guest0 Cmd.none
-
-                        HostDeparted ->
-                            GuestToLobby (guestClosedLobby settings seed guest0 "Il banco ha lasciato la partita.")
-
-                        SnapshotClosed ->
-                            GuestToLobby (guestClosedLobby settings seed guest0 "Tavolo chiuso.")
-
-                        _ ->
-                            guestStay guest0 Cmd.none
+sessionFromLobby : Lobby.Model -> HostTable.Session
+sessionFromLobby l =
+    { connection = l.connection
+    , onlineCode = l.onlineCode
+    , onlineStatus = l.onlineStatus
+    , hostRetries = l.hostRetries
+    , remoteHostId = l.remoteHostId
+    , hostGoneArmed = l.hostGoneArmed
+    , hostGoneCheck = l.hostGoneCheck
+    }
 
 
-handleGuestSt : GuestTable.Config -> Settings -> Int -> Decode.Value -> GuestTable.Model -> GuestOut msg
-handleGuestSt cfg settings seed value guest0 =
-    case Decode.decodeValue Guest.decodeStMsg value of
-        Err _ ->
-            guestStay guest0 Cmd.none
-
-        Ok msg ->
-            let
-                fromHost =
-                    case Conn.hostPeer guest0.connection of
-                        Just hp ->
-                            msg.peer == hp
-
-                        Nothing ->
-                            True
-            in
-            if not fromHost then
-                guestStay guest0 Cmd.none
-
-            else
-                case GuestTable.apply msg.snap cfg guest0 of
-                    GuestTable.Closed ->
-                        GuestToLobby (guestClosedLobby settings seed guest0 "Tavolo chiuso.")
-
-                    GuestTable.Ignored ->
-                        guestStay guest0 Cmd.none
-
-                    GuestTable.Invalid ->
-                        guestStay guest0 Cmd.none
-
-                    GuestTable.Applied guest1 effects ->
-                        let
-                            conn1 =
-                                if Conn.isLobby guest1.connection then
-                                    Conn.step MatchStarted guest1.connection
-                                        |> Maybe.withDefault guest1.connection
-
-                                else
-                                    guest1.connection
-
-                            guest2 =
-                                { guest1
-                                    | connection = conn1
-                                    , onlineStatus = ""
-                                }
-                        in
-                        guestStay guest2 (GuestTable.effectsToCmd effects)
+displayName : Settings -> String
+displayName settings =
+    Conn.trimDisplayName settings.oname
 
 
-handleGuestPeersWire : Settings -> Int -> (Int -> msg) -> Decode.Value -> GuestTable.Model -> GuestOut msg
-handleGuestPeersWire _ _ hostGoneMsg value guest0 =
-    case Decode.decodeValue Host.decodePeersDelta value of
-        Err _ ->
-            case Decode.decodeValue Conn.decodePeerEvent value of
-                Ok (PeersChanged list) ->
-                    case Conn.step (PeersChanged list) guest0.connection of
-                        Just next ->
-                            syncGuestWatch hostGoneMsg
-                                (GuestTable.withSession
-                                    (let
-                                        s =
-                                            GuestTable.sessionOf guest0
-                                     in
-                                     { s | connection = next }
-                                    )
-                                    guest0
-                                )
-                                list
-
-                        Nothing ->
-                            guestStay guest0 Cmd.none
-
-                _ ->
-                    guestStay guest0 Cmd.none
-
-        Ok delta ->
-            case Conn.step (PeersChanged delta.peers) guest0.connection of
-                Nothing ->
-                    guestStay guest0 Cmd.none
-
-                Just conn1 ->
-                    syncGuestWatch hostGoneMsg
-                        (GuestTable.withSession
-                            (let
-                                s =
-                                    GuestTable.sessionOf guest0
-                             in
-                             { s | connection = conn1 }
-                            )
-                            guest0
-                        )
-                        delta.peers
-
-
-syncGuestWatch : (Int -> msg) -> GuestTable.Model -> List Conn.PeerInfo -> GuestOut msg
-syncGuestWatch hostGoneMsg guest0 peers =
-    if Conn.role guest0.connection /= Just Guest then
-        guestStay guest0 Cmd.none
-
-    else if Conn.hostPresent peers then
-        let
-            hid =
-                peers
-                    |> List.filter (\p -> p.role == Just "host" && not p.sameTab)
-                    |> List.head
-                    |> Maybe.map .peer
-        in
-        guestStay
-            (GuestTable.withSession
-                { connection = guest0.connection
-                , onlineCode = guest0.onlineCode
-                , onlineStatus = guest0.onlineStatus
-                , hostRetries = guest0.hostRetries
-                , remoteHostId = hid
-                , hostGoneArmed = False
-                , hostGoneCheck = guest0.hostGoneCheck + 1
-                }
-                guest0
-            )
-            Cmd.none
-
-    else if guest0.remoteHostId /= Nothing && not guest0.hostGoneArmed then
-        let
-            token =
-                guest0.hostGoneCheck + 1
-        in
-        GuestStay
-            (GuestTable.withSession
-                { connection = guest0.connection
-                , onlineCode = guest0.onlineCode
-                , onlineStatus = guest0.onlineStatus
-                , hostRetries = guest0.hostRetries
-                , remoteHostId = guest0.remoteHostId
-                , hostGoneArmed = True
-                , hostGoneCheck = token
-                }
-                guest0
-            )
-            Cmd.none
-            (Process.sleep 5000 |> Task.perform (\_ -> hostGoneMsg token))
-
-    else
-        guestStay guest0 Cmd.none
-
-
-checkGuestHostGone : Settings -> Int -> Int -> GuestTable.Model -> GuestOut msg
-checkGuestHostGone settings seed token guest0 =
-    if token /= guest0.hostGoneCheck || not guest0.hostGoneArmed then
-        guestStay guest0 Cmd.none
-
-    else if Conn.hostPresent (Conn.peers guest0.connection) then
-        guestStay { guest0 | hostGoneArmed = False } Cmd.none
-
-    else
-        GuestToLobby
-            (guestClosedLobby settings
-                seed
-                { guest0
-                    | hostGoneArmed = False
-                    , remoteHostId = Nothing
-                }
-                "Il banco ha lasciato la partita."
-            )
+pushLog : String -> List String -> List String
+pushLog line log =
+    List.take 30 (line :: log)
 
 
 joinFailStatus : String -> String
