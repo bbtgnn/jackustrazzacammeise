@@ -1,11 +1,27 @@
-module Ui.Motion exposing (bumpModal, bumpShout, bumpToast, init)
+module Ui.Motion exposing (Frame, edgeBump, init)
 
-{-| Toast / shout / modal motion keys and bump animations.
+{-| Toast / shout / modal motion keys, bump animations, and edge-triggers.
+
+Callers supply prev→next chrome `Frame`s; edge rules (toast/shout/modal/menu)
+live once here.
+
 -}
 
 import Anim.Engine.Transition as Transition
 import Anim.Property.Opacity as Opacity
 import Anim.Property.Scale as Scale
+import Fx.Overlay exposing (Overlay)
+
+
+{-| Chrome facts for one apply tick. Local/Host set `prompting` from Match;
+Guest leaves it False and sets `finished` from snap over/go.
+-}
+type alias Frame =
+    { overlay : Overlay
+    , menuOpen : Bool
+    , prompting : Bool
+    , finished : Bool
+    }
 
 
 init : Transition.AnimState
@@ -63,3 +79,55 @@ bumpModal st =
             >> Scale.from 0.92
             >> Scale.to 1
             >> Scale.end
+
+
+{-| Edge-trigger toast/shout/modal/menu bumps from prev→next frames.
+
+Modal fires on prompt-appeared or just-finished (not while a flag stays set),
+so clock ticks during Over do not restart the modal from opacity 0.
+
+-}
+edgeBump : Frame -> Frame -> Transition.AnimState -> Transition.AnimState
+edgeBump prev next st =
+    let
+        promptAppeared =
+            not prev.prompting && next.prompting
+
+        -- Edge-trigger only: re-bumping every Clock tick while finished
+        -- (Over still carries Match via query/match) restarts the
+        -- modal animation from opacity 0 and looks like a frozen Over screen.
+        justFinished =
+            not prev.finished && next.finished
+
+        menuOpened =
+            next.menuOpen && not prev.menuOpen
+    in
+    st
+        |> (\ms ->
+                if next.overlay.toast /= Nothing && next.overlay.toast /= prev.overlay.toast then
+                    bumpToast ms
+
+                else
+                    ms
+           )
+        |> (\ms ->
+                if next.overlay.shout /= Nothing && next.overlay.shout /= prev.overlay.shout then
+                    bumpShout ms
+
+                else
+                    ms
+           )
+        |> (\ms ->
+                if promptAppeared || justFinished then
+                    bumpModal ms
+
+                else
+                    ms
+           )
+        |> (\ms ->
+                if menuOpened then
+                    bumpModal ms
+
+                else
+                    ms
+           )

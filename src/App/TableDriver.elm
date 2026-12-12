@@ -22,10 +22,10 @@ without TableDriver wrapping Out modules.
 -}
 
 import Anim.Engine.Transition as Transition
-import App.Env exposing (Env)
+import App.Env as Env
 import App.Screen as Screen exposing (Root)
 import Domain.Match as Match
-import Fx.Overlay as Overlay exposing (Overlay)
+import Fx.Overlay as Overlay
 import Html exposing (Html)
 import Online.Connection as Conn
 import Online.GuestMirror as OnlineGuest
@@ -121,13 +121,10 @@ applyLocal : Root -> Maybe LocalTable.Model -> LocalTable.Model -> Cmd LocalTabl
 applyLocal model prev local1 cmd toMsg =
     let
         env =
-            bumpMotion model.env
-                (Maybe.map .pacing prev)
-                (Maybe.map (\m -> m.pacing.match) prev)
-                local1.pacing.match
-                local1.pacing.fxOverlay
-                local1.pacing.menuOpen
-                (Match.isOver local1.pacing.match)
+            Env.bumpFrames
+                (pacingFrame prev)
+                (matchFrame local1.pacing)
+                model.env
     in
     ( { model
         | screen = Screen.withTable (Screen.Local local1) model.screen
@@ -141,13 +138,10 @@ applyHost : Root -> Maybe HostTable.Model -> HostTable.Model -> Cmd HostTable.Ms
 applyHost model prev host1 cmd toMsg =
     let
         env =
-            bumpMotion model.env
-                (Maybe.map .pacing prev)
-                (Maybe.map (\m -> m.pacing.match) prev)
-                host1.pacing.match
-                host1.pacing.fxOverlay
-                host1.pacing.menuOpen
-                (Match.isOver host1.pacing.match)
+            Env.bumpFrames
+                (pacingFrame prev)
+                (matchFrame host1.pacing)
+                model.env
     in
     ( { model
         | screen = Screen.withTable (Screen.Host host1) model.screen
@@ -160,141 +154,66 @@ applyHost model prev host1 cmd toMsg =
 applyGuest : Root -> Maybe GuestTable.Model -> GuestTable.Model -> Cmd GuestTable.Msg -> (GuestTable.Msg -> msg) -> ( Root, Cmd msg )
 applyGuest model prev guest1 cmd toMsg =
     let
-        over =
-            case guest1.guest.snap of
-                Just snap ->
-                    snap.ov || snap.go /= Nothing
-
-                Nothing ->
-                    False
-
-        prevOverlay =
-            Maybe.map (.chrome >> .fxOverlay) prev |> Maybe.withDefault Overlay.emptyOverlay
-
-        overlay =
-            guest1.chrome.fxOverlay
-
-        motion =
-            model.env.motion
-                |> (\ms ->
-                        if overlay.toast /= Nothing && overlay.toast /= prevOverlay.toast then
-                            Motion.bumpToast ms
-
-                        else
-                            ms
-                   )
-                |> (\ms ->
-                        if overlay.shout /= Nothing && overlay.shout /= prevOverlay.shout then
-                            Motion.bumpShout ms
-
-                        else
-                            ms
-                   )
-                |> (\ms ->
-                        let
-                            prevOver =
-                                case Maybe.andThen (.guest >> .snap) prev of
-                                    Just snap ->
-                                        snap.ov || snap.go /= Nothing
-
-                                    Nothing ->
-                                        False
-                        in
-                        if over && not prevOver then
-                            Motion.bumpModal ms
-
-                        else
-                            ms
-                   )
-                |> (\ms ->
-                        let
-                            wasOpen =
-                                Maybe.map (.chrome >> .menuOpen) prev |> Maybe.withDefault False
-                        in
-                        if guest1.chrome.menuOpen && not wasOpen then
-                            Motion.bumpModal ms
-
-                        else
-                            ms
-                   )
-
         env =
-            model.env
+            Env.bumpFrames
+                (guestFrame prev)
+                (guestFrame (Just guest1))
+                model.env
     in
     ( { model
         | screen = Screen.withTable (Screen.Guest guest1) model.screen
-        , env = { env | motion = motion }
+        , env = env
       }
     , Cmd.map toMsg cmd
     )
 
 
-bumpMotion :
-    Env
-    -> Maybe { a | fxOverlay : Overlay, menuOpen : Bool }
-    -> Maybe Match.Match
-    -> Match.Match
-    -> Overlay
-    -> Bool
-    -> Bool
-    -> Env
-bumpMotion env prev prevMatch match overlay menuOpen over =
-    let
-        prevOverlay =
-            Maybe.map .fxOverlay prev |> Maybe.withDefault Overlay.emptyOverlay
+emptyFrame : Motion.Frame
+emptyFrame =
+    { overlay = Overlay.emptyOverlay
+    , menuOpen = False
+    , prompting = False
+    , finished = False
+    }
 
-        prevPrompt =
-            Maybe.andThen Match.prompt prevMatch
 
-        promptAppeared =
-            prevPrompt == Nothing && Match.prompt match /= Nothing
+pacingFrame : Maybe { a | pacing : { b | match : Match.Match, fxOverlay : Overlay.Overlay, menuOpen : Bool } } -> Motion.Frame
+pacingFrame prev =
+    case prev of
+        Just m ->
+            matchFrame m.pacing
 
-        -- Edge-trigger only: re-bumping every Clock tick while Match.isOver
-        -- (Over still carries Match via query/match) restarts the
-        -- modal animation from opacity 0 and looks like a frozen Over screen.
-        justFinished =
-            case prevMatch of
-                Just pm ->
-                    not (Match.isOver pm) && over
+        Nothing ->
+            emptyFrame
 
-                Nothing ->
-                    over
 
-        wasOpen =
-            Maybe.map .menuOpen prev |> Maybe.withDefault False
+matchFrame : { a | match : Match.Match, fxOverlay : Overlay.Overlay, menuOpen : Bool } -> Motion.Frame
+matchFrame p =
+    { overlay = p.fxOverlay
+    , menuOpen = p.menuOpen
+    , prompting = Match.prompt p.match /= Nothing
+    , finished = Match.isOver p.match
+    }
 
-        motion =
-            env.motion
-                |> (\ms ->
-                        if overlay.toast /= Nothing && overlay.toast /= prevOverlay.toast then
-                            Motion.bumpToast ms
 
-                        else
-                            ms
-                   )
-                |> (\ms ->
-                        if overlay.shout /= Nothing && overlay.shout /= prevOverlay.shout then
-                            Motion.bumpShout ms
+guestFrame : Maybe GuestTable.Model -> Motion.Frame
+guestFrame maybeGuest =
+    case maybeGuest of
+        Just g ->
+            { overlay = g.chrome.fxOverlay
+            , menuOpen = g.chrome.menuOpen
+            , prompting = False
+            , finished =
+                case g.guest.snap of
+                    Just snap ->
+                        snap.ov || snap.go /= Nothing
 
-                        else
-                            ms
-                   )
-                |> (\ms ->
-                        if promptAppeared || justFinished then
-                            Motion.bumpModal ms
+                    Nothing ->
+                        False
+            }
 
-                        else
-                            ms
-                   )
-                |> (\ms ->
-                        if menuOpen && not wasOpen then
-                            Motion.bumpModal ms
-
-                        else
-                            ms
-                   )
-    in
-    { env | motion = motion }
+        Nothing ->
+            emptyFrame
 
 
 viewLocal :
