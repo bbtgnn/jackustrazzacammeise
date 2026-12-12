@@ -8,7 +8,7 @@
     "build": "npm run sync:public && elm make src/Main.elm --optimize --output=dist/elm.js",
     "test": "elm-test",
     "make": "elm make src/Main.elm --output=dist/elm.js",
-    "dev": "npm run sync:public && elm-watch hot"
+    "dev": "node scripts/dev.mjs"
   },
   "devDependencies": {
     "elm": "0.19.1-6",

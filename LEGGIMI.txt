@@ -6,7 +6,7 @@ https://bbtgnn.github.io/jackustrazzacammeise/
 
 Sviluppo Elm in locale:
 1. npm ci
-2. npm run dev     # elm-watch (hot reload); apri l’URL stampato → /dist/
+2. npm run dev     # stampa App URL (http://127.0.0.1:4173/) + hot reload
 3. npm test        # opzionale
 4. npm run build   # build one-shot (senza watch)
 

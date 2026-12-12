@@ -8,7 +8,7 @@ This branch (`coord/elm-rebuild`) is **local Elm development only**. It does not
 
 ```bash
 npm ci
-npm run dev    # elm-watch hot; open the printed URL → /dist/
+npm run dev    # prints App URL (http://127.0.0.1:4173/) + elm-watch hot
 npm test       # optional
 ```
 
