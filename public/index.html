@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<!-- Project Pages: assets resolve under /jackustrazzacammeise/ -->
-<base href="/jackustrazzacammeise/">
+<!-- Set <base> before CSS/JS so local (/, /dist/) and GitHub Pages both resolve assets. -->
+<script>
+(function () {
+  var b = document.createElement("base");
+  b.href =
+    location.hostname === "bbtgnn.github.io" ? "/jackustrazzacammeise/" : "/";
+  document.head.insertBefore(b, document.head.firstChild);
+})();
+</script>
 <title>Jack U'Strazze Cammeise</title>
 <meta name="theme-color" content="#4c110d">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -24,11 +31,6 @@
 <script>
 (function () {
   var audio = window.JuscAudioPort;
-  // Local preview: base "/jackustrazzacammeise/" breaks non-Pages hosts.
-  if (location.hostname !== "bbtgnn.github.io") {
-    var base = document.querySelector("base");
-    if (base) base.setAttribute("href", "/");
-  }
   var KEY = "jusc-setup-v1";
 
   var app = Elm.Main.init({
