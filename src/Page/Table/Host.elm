@@ -28,7 +28,7 @@ import Browser.Dom as Dom
 import Copy
 import Domain.Deal as Deal
 import Domain.Match as Match exposing (Match)
-import Domain.Match.Types as MatchTypes exposing (Answer(..))
+import Domain.Match.Types exposing (Answer(..))
 import Fx.Overlay as Overlay
 import Html exposing (Html)
 import Online.Connection as Conn
@@ -37,6 +37,7 @@ import Online.HostRules as Host
 import Online.Presence as OnlinePresence
 import Online.Protocol as Protocol
 import Online.Snapshot as Snapshot
+import Page.Table.AuthoritativePlay as Play
 import Page.Table.Felt as Felt
 import Page.Table.Pacing as Pacing
 import Ports
@@ -235,16 +236,16 @@ step msg cfg model =
                 ( model, [] )
 
             else
-                runSchedule cfg model
+                applyPlay Play.RunSchedule cfg model
 
         Clock dt ->
-            tickClock dt cfg model
+            applyPlay (Play.Tick dt) cfg model
 
         HumanTap ->
-            humanTap cfg model
+            applyPlay Play.HumanTap cfg model
 
         Answer ans ->
-            applyAnswer ans cfg model
+            applyPlay (Play.Answer ans) cfg model
 
         Resume auto ->
             resumePlay auto cfg (mapPacing (\p -> { p | menuOpen = False }) model)
@@ -257,7 +258,7 @@ step msg cfg model =
                 ( mapPacing (\p -> { p | fxOverlay = Overlay.emptyOverlay }) model, [] )
 
         AutoKick ->
-            autoKick cfg model
+            applyPlay Play.AutoKick cfg model
 
         Pause { pauseSeat } ->
             pauseNow pauseSeat model
@@ -282,19 +283,19 @@ step msg cfg model =
             ( model1, effects )
 
         Commit next reschedule ->
-            afterMatch cfg model next reschedule
+            applyPlay (Play.Commit next reschedule) cfg model
 
         SwapToggle j ->
-            swapToggle j cfg model
+            applyPlay (Play.SwapToggle j) cfg model
 
         SwapFinish ->
-            applyAnswer Done cfg (mapPacing (\p -> { p | swapSel = Nothing }) model)
+            applyPlay (Play.Answer Done) cfg (mapPacing (\p -> { p | swapSel = Nothing }) model)
 
         PickTarget idx ->
-            applyAnswer (PickFromTarget idx) cfg model
+            applyPlay (Play.Answer (PickFromTarget idx)) cfg model
 
         PlayDrawnCard idx ->
-            applyAnswer (PlayDrawn idx) cfg model
+            applyPlay (Play.Answer (PlayDrawn idx)) cfg model
 
         FocusNoOp ->
             ( model, [] )
@@ -415,77 +416,8 @@ subscriptions _ =
     Pacing.subscriptions Clock
 
 
-swapToggle : Int -> Config -> Model -> ( Model, List Effect )
-swapToggle j cfg model =
-    case model.pacing.swapSel of
-        Nothing ->
-            ( mapPacing (\p -> { p | swapSel = Just j }) model, [] )
 
-        Just a ->
-            if a == j then
-                ( mapPacing (\p -> { p | swapSel = Nothing }) model, [] )
-
-            else
-                applyAnswer (SwapSeats a j) cfg (mapPacing (\p -> { p | swapSel = Nothing }) model)
-
-
-
--- SCHEDULE / AFTER
-
-
-autoKick : Config -> Model -> ( Model, List Effect )
-autoKick cfg model =
-    let
-        m =
-            model.pacing.match
-
-        promptI =
-            Maybe.withDefault -1 (Match.promptSeat m)
-    in
-    if Match.isPrompting m && not (Match.seatIsCpu m promptI) && cfg.autoForSeat promptI then
-        afterMatch cfg model (Match.autoResolve m) True
-
-    else if Match.isWaiting m && cfg.autoForSeat (Match.nextSeat m) then
-        afterMatch cfg model (Match.apply MatchTypes.Step m) True
-
-    else
-        ( model, [] )
-
-
-runSchedule : Config -> Model -> ( Model, List Effect )
-runSchedule cfg model =
-    applyOutcome model (Pacing.runSchedule (pacingCfg cfg) model.pacing)
-
-
-afterMatch : Config -> Model -> Match -> Bool -> ( Model, List Effect )
-afterMatch cfg prevModel m reschedule =
-    applyOutcome prevModel (Pacing.afterMatch (pacingCfg cfg) prevModel.pacing m reschedule)
-
-
-humanTap : Config -> Model -> ( Model, List Effect )
-humanTap cfg model =
-    let
-        p =
-            model.pacing
-    in
-    if p.paused || p.menuOpen || Match.isOver p.match || not (Match.isWaiting p.match) then
-        ( model, [] )
-
-    else
-        afterMatch cfg model (Match.apply MatchTypes.Step p.match) True
-
-
-applyAnswer : Answer -> Config -> Model -> ( Model, List Effect )
-applyAnswer ans cfg model =
-    let
-        p =
-            model.pacing
-    in
-    if p.paused || Match.isOver p.match then
-        ( model, [] )
-
-    else
-        afterMatch cfg model (Match.apply (MatchTypes.Answer ans) p.match) True
+-- SCHEDULE / AFTER / ONLINE WRAP
 
 
 pauseNow : Int -> Model -> ( Model, List Effect )
@@ -526,12 +458,7 @@ resumePlay auto cfg model =
             else
                 model
     in
-    applyOutcome cleared (Pacing.resumePlay auto (pacingCfg cfg) cleared.pacing)
-
-
-tickClock : Float -> Config -> Model -> ( Model, List Effect )
-tickClock dtMs cfg model =
-    applyOutcome model (Pacing.tickClock dtMs (pacingCfg cfg) model.pacing)
+    applyPlay (Play.Resume auto) cfg cleared
 
 
 pacingCfg : Config -> Pacing.Config
@@ -553,6 +480,11 @@ pacingEffects effects =
                     Nothing
         )
         effects
+
+
+applyPlay : Play.Msg -> Config -> Model -> ( Model, List Effect )
+applyPlay playMsg cfg model =
+    applyOutcome model (Play.step playMsg (pacingCfg cfg) model.pacing)
 
 
 applyOutcome : Model -> Pacing.Outcome -> ( Model, List Effect )

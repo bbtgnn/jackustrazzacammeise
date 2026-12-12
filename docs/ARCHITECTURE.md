@@ -13,7 +13,7 @@ Each layer imports only layers below it. Enforced by the custom `NoLayerViolatio
 ```
 Main.elm                      entry; Browser.element only
     App/        wiring        Screen, Route, TableDriver, HostLink, GuestLink, Env
-    Page/       screen TEA    Setup, Lobby, Over, Table/{Local,Host,Guest}, Table/Pacing, Table/Felt (+ Felt/*)
+    Page/       screen TEA    Setup, Lobby, Over, Table/{Local,Host,Guest,AuthoritativePlay,Pacing}, Table/Felt (+ Felt/*)
     Online/     network+roles Protocol, Connection, Presence, HostRules, GuestMirror, Snapshot, FxWire
     Fx/ Copy Ui presentation  Fx (+ Fx/Timing, Media, Overlay) · Copy · Ui/{Dialog,Focus,Seg,…}
     Domain/     pure rules    Match (+ Match/*), Card, Rng, Deal
@@ -35,6 +35,7 @@ Hard forbids (also what the review rule checks): `Page` must not import `App`; `
 | Setup / Lobby / Over | `Page.Setup`, `Page.Lobby`, `Page.Over` |
 | Local / Host / Guest table TEA | `Page.Table.Local`, `.Host`, `.Guest` |
 | Felt chrome + view | `Page.Table.Felt` (+ `Felt/*`) |
+| Authoritative Local/Host play (Msg→Outcome) | `Page.Table.AuthoritativePlay` |
 | Schedule / AFK / timer clock | `Page.Table.Pacing` |
 | Table room + peer/leave policy | `Online.Presence` |
 | Wire protocol (`st` / `act`) | `Online.Protocol` |
@@ -83,6 +84,7 @@ Local play skips Snapshot/wire: Actions update Match in-process and Felt project
 - **Fx** — pure events from Match before→after diffs (`Fx`, `Fx/Timing`, `Fx/Media`, `Fx/Overlay`); media goes out via `Ports.mediaCmd`.
 - **Copy** — Italian / presentation strings (seat names, claim banners, AFK logs).
 - **Felt** — one projected chrome State + view shared by Local / Host / Guest (`Page.Table.Felt`).
+- **AuthoritativePlay** — shared Local/Host play loop (`Msg` → `Pacing.Outcome`); Host alone wraps Broadcast / online.
 - **Pacing** — schedule / AFK / timer clock shared by Local + Host (`Page.Table.Pacing`).
 - **Ui** — reusable view helpers (Dialog, Focus, Seg, Countdown, Motion, FxView).
 

@@ -17,7 +17,8 @@ module Page.Table.Pacing exposing
 
 {-| Shared Match Table pacing: schedule / AFK / timer + MatchClock arming.
 
-Local and Host are thin adapters; Host maps Outcome → Broadcast / fxq / waitSeq.
+Play intents (tap/answer/autoKick) live in `Page.Table.AuthoritativePlay`.
+Local/Host adapt Outcome; Host maps Outcome → Broadcast / fxq / waitSeq.
 
 -}
 
