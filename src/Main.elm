@@ -3895,12 +3895,169 @@ fxOverlays model =
 
             Nothing ->
                 text ""
+        , case model.fxOverlay.jackpot of
+            Just lv ->
+                div
+                    [ Attr.classList
+                        [ ( "jp", True )
+                        , ( "gold", lv > 1 )
+                        ]
+                    ]
+                    (jackpotLetters
+                        (if lv > 1 then
+                            "MAZZETTO D'ORO!"
+
+                         else
+                            "BEL MAZZETTO!"
+                        )
+                        45
+                        (if lv > 1 then
+                            Just jackpotRainbow
+
+                         else
+                            Nothing
+                        )
+                    )
+
+            Nothing ->
+                text ""
+        , div [] (sparkNodes model)
         ]
+
+
+sparkNodes : Model -> List (Html Msg)
+sparkNodes model =
+    let
+        fromJackpot =
+            case model.fxOverlay.jackpot of
+                Just lv ->
+                    if Fx.jackpotParticlesEnabled model.reducedMotion then
+                        Just (Fx.jackpotSparkSpec lv)
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    Nothing
+
+        fromShout =
+            case model.fxOverlay.shout of
+                Just w ->
+                    if Fx.sparksEnabled model.reducedMotion then
+                        Fx.shoutSparkSpec w
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    Nothing
+
+        spec =
+            case fromJackpot of
+                Just s ->
+                    Just s
+
+                Nothing ->
+                    fromShout
+    in
+    case spec of
+        Nothing ->
+            []
+
+        Just s ->
+            List.range 0 (s.n - 1)
+                |> List.map (sparkNode s.colors)
+
+
+sparkNode : List String -> Int -> Html Msg
+sparkNode colors k =
+    let
+        angle =
+            turns (toFloat k * 0.6180339887)
+
+        radius =
+            90 + toFloat (modBy 5 k) * 26
+
+        dx =
+            cos angle * radius
+
+        dy =
+            sin angle * radius * 0.7
+
+        dur =
+            700 + modBy 5 k * 100
+
+        rot =
+            modBy 200 (k * 37)
+
+        color =
+            case List.drop (modBy (max 1 (List.length colors)) k) colors of
+                c :: _ ->
+                    c
+
+                [] ->
+                    "#ffe066"
+
+        glyph =
+            if modBy 3 k == 0 then
+                "★"
+
+            else
+                "✦"
+    in
+    span
+        [ Attr.class "star"
+        , Attr.style "color" color
+        , Attr.style "font-size" (String.fromInt (10 + modBy 16 k) ++ "px")
+        , Attr.style "--dx" (String.fromFloat dx ++ "px")
+        , Attr.style "--dy" (String.fromFloat dy ++ "px")
+        , Attr.style "--dur" (String.fromInt dur ++ "ms")
+        , Attr.style "--rot" (String.fromInt rot ++ "deg")
+        ]
+        [ text glyph ]
+
+
+jackpotRainbow : List String
+jackpotRainbow =
+    [ "#ffe066", "#ff8a3d", "#ff5c8a", "#c77dff", "#4fc3ff", "#7ee081" ]
+
+
+jackpotLetters : String -> Int -> Maybe (List String) -> List (Html Msg)
+jackpotLetters s step colors =
+    String.toList s
+        |> List.indexedMap
+            (\k ch ->
+                if ch == ' ' then
+                    span [ Attr.class "sp" ] [ text " " ]
+
+                else
+                    let
+                        colorStyle =
+                            case colors of
+                                Just cols ->
+                                    case List.drop (modBy (max 1 (List.length cols)) k) cols of
+                                        c :: _ ->
+                                            [ Attr.style "color" c ]
+
+                                        [] ->
+                                            []
+
+                                Nothing ->
+                                    []
+                    in
+                    span
+                        ([ Attr.style "--d" (String.fromInt (k * step) ++ "ms")
+                         , Attr.style "--k" (String.fromInt k)
+                         ]
+                            ++ colorStyle
+                        )
+                        [ text (String.fromChar ch) ]
+            )
 
 
 hasOverlayVisual : Fx.Overlay -> Bool
 hasOverlayVisual o =
-    o.toast /= Nothing || o.shout /= Nothing || o.take /= Nothing
+    o.toast /= Nothing || o.shout /= Nothing || o.take /= Nothing || o.jackpot /= Nothing
 
 
 mergeFxOverlay : Fx.Overlay -> Fx.Overlay -> Fx.Overlay
@@ -3930,6 +4087,13 @@ mergeFxOverlay incoming current =
 
                 Nothing ->
                     current.take
+        , jackpot =
+            case incoming.jackpot of
+                Just lv ->
+                    Just lv
+
+                Nothing ->
+                    current.jackpot
         }
 
 
@@ -3952,8 +4116,15 @@ overlayClearMs tk overlay =
 
                 Nothing ->
                     0
+
+        jackpotMs =
+            if overlay.jackpot /= Nothing then
+                2100
+
+            else
+                0
     in
-    max showMs takeMs
+    max showMs (max takeMs jackpotMs)
 
 
 takeFlyNodes : Model -> Int -> Int -> List (Html Msg)

@@ -30,79 +30,14 @@
     if (base) base.setAttribute("href", "/");
   }
   var KEY = "jusc-setup-v1";
-  var RAINBOW = ["#ffe066", "#ff8a3d", "#ff5c8a", "#c77dff", "#4fc3ff", "#7ee081"];
-  /** Mirrors Elm Fx.reducedMotionSkips kinds. */
-  function reducedMotionSkips(kind) {
-    return kind === "fly" || kind === "jackpot" || kind === "sparks";
-  }
-  function skipsHeavy(kind) {
-    return reducedMotionSkips(kind) && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  }
-  function rand(n) {
-    return Math.floor(Math.random() * n);
-  }
-  function letters(t, step, colors) {
-    return Array.from(String(t)).map(function (ch, k) {
-      if (ch === " ") return '<span class="sp"> </span>';
-      var c = colors ? ";color:" + colors[k % colors.length] : "";
-      return '<span style="--d:' + k * step + "ms;--k:" + k + c + '">' + ch.replace(/</g, "&lt;") + "</span>";
-    }).join("");
-  }
-  function sparks(cols, N) {
-    if (skipsHeavy("sparks")) return;
-    var cx = innerWidth / 2, cy = innerHeight * 0.42;
-    for (var k = 0; k < N; k++) {
-      var s = document.createElement("span");
-      s.className = "star";
-      s.textContent = k % 3 ? "✦" : "★";
-      s.style.cssText = "left:" + cx + "px;top:" + cy + "px;color:" + cols[k % cols.length] + ";font-size:" + (10 + rand(16)) + "px";
-      document.body.appendChild(s);
-      var a = Math.random() * Math.PI * 2, r = 90 + Math.random() * 130, dur = 700 + rand(500);
-      try {
-        s.animate(
-          [
-            { transform: "translate(-50%,-50%) scale(.2)", opacity: 1 },
-            { transform: "translate(calc(-50% + " + Math.cos(a) * r + "px),calc(-50% + " + Math.sin(a) * r * 0.7 + "px)) scale(1.1) rotate(" + rand(200) + "deg)", opacity: 0 }
-          ],
-          { duration: dur, easing: "cubic-bezier(.2,.8,.3,1)", fill: "forwards" }
-        );
-      } catch (e) {}
-      setTimeout(function (el) { return function () { el.remove(); }; }(s), dur + 100);
-    }
-  }
-  /** Thin jackpot bridge until 04 — banner + center sparks; no seatEl. */
-  function jackpot(lv) {
-    var t = document.createElement("div");
-    t.className = "jp" + (lv > 1 ? " gold" : "");
-    t.innerHTML = letters(lv > 1 ? "MAZZETTO D'ORO!" : "BEL MAZZETTO!", 45, lv > 1 ? RAINBOW : null);
-    document.body.appendChild(t);
-    setTimeout(function () { t.remove(); }, 2100);
-    if (skipsHeavy("jackpot")) return;
-    sparks(
-      ["#ffe066", "#ff5c8a", "#4fc3ff", "#7ee081", "#ffffff", "#ff8a3d", "#c77dff", "#f4b63c"],
-      lv > 1 ? 70 : 36
-    );
-  }
+  /** Audio-only media path; jackpot/shout visuals live in Elm. */
   function applyFx(e) {
     if (!e || typeof e !== "object") return;
-    if (e.t === "jackpot") {
+    if (e.t === "shout") {
       audio.audioInit();
-      jackpot(+e.big || 0);
-    } else if (e.t === "shout") {
-      audio.audioInit();
-      var w = String(e.w || "");
-      if (!skipsHeavy("sparks")) {
-        sparks(
-          w === "papi" ? ["#ffe066", "#ffd23f", "#fff6c8"] :
-          w === "mama" ? ["#ff6fae", "#ffb3d6", "#ffffff"] :
-          w === "dead" ? ["#b8ff9a", "#6fdc5c", "#e8ffe0"] :
-          ["#8dff7a", "#ffe066", "#ffffff"],
-          w === "culo" ? 14 : 24
-        );
-      }
-    } else {
-      audio.handleMediaCmd(e);
+      return;
     }
+    audio.handleMediaCmd(e);
   }
 
   var app = Elm.Main.init({

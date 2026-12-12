@@ -60,7 +60,7 @@ mediaCodecTests =
                             , ( "big", Encode.int 1 )
                             ]
                         )
-        , test "mediaCmds omits take orchestration; big take emits thin jackpot" <|
+        , test "mediaCmds omits take and jackpot; Sfx jack still ports when present" <|
             \_ ->
                 Expect.all
                     [ \_ ->
@@ -69,20 +69,24 @@ mediaCodecTests =
                             |> Expect.equal 0
                     , \_ ->
                         Fx.mediaCmds Norm [ Fx.Take { owner = 1, n = 5, big = 2 } ]
-                            |> Expect.equal
-                                [ Encode.object
-                                    [ ( "t", Encode.string "jackpot" )
-                                    , ( "o", Encode.int 1 )
-                                    , ( "big", Encode.int 2 )
-                                    ]
-                                ]
+                            |> List.length
+                            |> Expect.equal 0
                     , \_ ->
                         Fx.mediaCmds Norm
                             [ Fx.Sfx "take"
-                            , Fx.Take { owner = 0, n = 1, big = 0 }
+                            , Fx.Sfx "jack"
+                            , Fx.Take { owner = 0, n = 5, big = 2 }
                             ]
-                            |> List.length
-                            |> Expect.equal 1
+                            |> Expect.equal
+                                [ Encode.object
+                                    [ ( "t", Encode.string "sfx" )
+                                    , ( "k", Encode.string "take" )
+                                    ]
+                                , Encode.object
+                                    [ ( "t", Encode.string "sfx" )
+                                    , ( "k", Encode.string "jack" )
+                                    ]
+                                ]
                     ]
                     ()
         , test "toast / shout encode oracle-shaped payloads" <|
@@ -166,16 +170,27 @@ soundGateTests =
                         [ Fx.Sfx "slap", Fx.Buzz (Fx.BuzzMs 25) ]
                 in
                 Expect.equal ev (Fx.gateSound True ev)
-        , test "mediaCmds omits toast and take; keeps sfx/buzz/shout (+jackpot if big)" <|
+        , test "mediaCmds omits toast/take/jackpot; keeps sfx/buzz/shout" <|
             \_ ->
-                Fx.mediaCmds Norm
-                    [ Fx.Toast { big = "Hi", sub = "" }
-                    , Fx.Sfx "slap"
-                    , Fx.Shout "mama"
-                    , Fx.Take { owner = 0, n = 1, big = 0 }
+                Expect.all
+                    [ \_ ->
+                        Fx.mediaCmds Norm
+                            [ Fx.Toast { big = "Hi", sub = "" }
+                            , Fx.Sfx "slap"
+                            , Fx.Shout "mama"
+                            , Fx.Take { owner = 0, n = 1, big = 0 }
+                            ]
+                            |> List.length
+                            |> Expect.equal 2
+                    , \_ ->
+                        Fx.mediaCmds Norm
+                            [ Fx.Take { owner = 0, n = 5, big = 2 }
+                            , Fx.Sfx "jack"
+                            ]
+                            |> List.length
+                            |> Expect.equal 1
                     ]
-                    |> List.length
-                    |> Expect.equal 2
+                    ()
         ]
 
 
@@ -471,20 +486,76 @@ overlayPolicyTests =
                             |> Expect.equal 750
                     ]
                     ()
-        , test "overlayFrom picks latest toast, shout, and take" <|
+        , test "overlayFrom picks latest toast, shout, take; jackpot when big>0" <|
             \_ ->
-                Fx.overlayFrom
-                    [ Fx.Sfx "slap"
-                    , Fx.Toast { big = "One", sub = "a" }
-                    , Fx.Shout "papi"
-                    , Fx.Toast { big = "Two", sub = "b" }
-                    , Fx.Take { owner = 1, n = 4, big = 0 }
+                Expect.all
+                    [ \_ ->
+                        Fx.overlayFrom
+                            [ Fx.Sfx "slap"
+                            , Fx.Toast { big = "One", sub = "a" }
+                            , Fx.Shout "papi"
+                            , Fx.Toast { big = "Two", sub = "b" }
+                            , Fx.Take { owner = 1, n = 4, big = 0 }
+                            ]
+                            |> Expect.equal
+                                { toast = Just { big = "Two", sub = "b" }
+                                , shout = Just "papi"
+                                , take = Just { owner = 1, n = 4, big = 0 }
+                                , jackpot = Nothing
+                                }
+                    , \_ ->
+                        Fx.overlayFrom [ Fx.Take { owner = 0, n = 8, big = 2 } ]
+                            |> Expect.equal
+                                { toast = Nothing
+                                , shout = Nothing
+                                , take = Just { owner = 0, n = 8, big = 2 }
+                                , jackpot = Just 2
+                                }
                     ]
-                    |> Expect.equal
-                        { toast = Just { big = "Two", sub = "b" }
-                        , shout = Just "papi"
-                        , take = Just { owner = 1, n = 4, big = 0 }
-                        }
+                    ()
+        , test "jackpot/sparks particles gated by reduced-motion skip policy" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Fx.jackpotParticlesEnabled False |> Expect.equal True
+                    , \_ -> Fx.jackpotParticlesEnabled True |> Expect.equal False
+                    , \_ -> Fx.sparksEnabled False |> Expect.equal True
+                    , \_ -> Fx.sparksEnabled True |> Expect.equal False
+                    ]
+                    ()
+        , test "shout spark colors/N match oracle; jackpot particle counts" <|
+            \_ ->
+                Expect.all
+                    [ \_ ->
+                        Fx.shoutSparkSpec "papi"
+                            |> Expect.equal (Just { colors = [ "#ffe066", "#ffd23f", "#fff6c8" ], n = 24 })
+                    , \_ ->
+                        Fx.shoutSparkSpec "mama"
+                            |> Expect.equal (Just { colors = [ "#ff6fae", "#ffb3d6", "#ffffff" ], n = 24 })
+                    , \_ ->
+                        Fx.shoutSparkSpec "dead"
+                            |> Expect.equal (Just { colors = [ "#b8ff9a", "#6fdc5c", "#e8ffe0" ], n = 24 })
+                    , \_ ->
+                        Fx.shoutSparkSpec "culo"
+                            |> Expect.equal (Just { colors = [ "#8dff7a", "#ffe066", "#ffffff" ], n = 14 })
+                    , \_ ->
+                        Fx.jackpotSparkSpec 1
+                            |> Expect.equal
+                                { colors =
+                                    [ "#ffe066"
+                                    , "#ff5c8a"
+                                    , "#4fc3ff"
+                                    , "#7ee081"
+                                    , "#ffffff"
+                                    , "#ff8a3d"
+                                    , "#c77dff"
+                                    , "#f4b63c"
+                                    ]
+                                , n = 36
+                                }
+                    , \_ ->
+                        Fx.jackpotSparkSpec 2 |> (\s -> s.n) |> Expect.equal 70
+                    ]
+                    ()
         , test "seatPct: 2 seats me=0 → seat0 bottom, seat1 top" <|
             \_ ->
                 let

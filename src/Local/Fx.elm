@@ -3,6 +3,7 @@ module Local.Fx exposing
     , Fx(..)
     , Overlay
     , Pct
+    , SparkSpec
     , TakeInfo
     , ToastInfo
     , TkMs
@@ -11,13 +12,17 @@ module Local.Fx exposing
     , emptyOverlay
     , encode
     , gateSound
+    , jackpotParticlesEnabled
+    , jackpotSparkSpec
     , mediaCmds
     , overlayFrom
     , pilePct
     , reducedMotionSkips
     , scheduleHold
     , seatPct
+    , shoutSparkSpec
     , slapCardId
+    , sparksEnabled
     , takeFlyEnabled
     , tkMs
     )
@@ -66,6 +71,7 @@ type alias Overlay =
     { toast : Maybe ToastInfo
     , shout : Maybe String
     , take : Maybe TakeInfo
+    , jackpot : Maybe Int
     }
 
 
@@ -81,9 +87,17 @@ type alias TkMs =
     }
 
 
+{-| Particle burst colors + count (oracle/JS parity).
+-}
+type alias SparkSpec =
+    { colors : List String
+    , n : Int
+    }
+
+
 emptyOverlay : Overlay
 emptyOverlay =
-    { toast = Nothing, shout = Nothing, take = Nothing }
+    { toast = Nothing, shout = Nothing, take = Nothing, jackpot = Nothing }
 
 
 
@@ -117,6 +131,60 @@ When skipped, `+n` float and seat `got` pulse still show.
 takeFlyEnabled : Bool -> Bool
 takeFlyEnabled prefersReduced =
     not (prefersReduced && reducedMotionSkips "fly")
+
+
+{-| Jackpot particle burst; banner text still shows under reduced-motion.
+-}
+jackpotParticlesEnabled : Bool -> Bool
+jackpotParticlesEnabled prefersReduced =
+    not (prefersReduced && reducedMotionSkips "jackpot")
+
+
+{-| Shout spark burst; shout text still shows under reduced-motion.
+-}
+sparksEnabled : Bool -> Bool
+sparksEnabled prefersReduced =
+    not (prefersReduced && reducedMotionSkips "sparks")
+
+
+jackpotSparkSpec : Int -> SparkSpec
+jackpotSparkSpec lv =
+    { colors =
+        [ "#ffe066"
+        , "#ff5c8a"
+        , "#4fc3ff"
+        , "#7ee081"
+        , "#ffffff"
+        , "#ff8a3d"
+        , "#c77dff"
+        , "#f4b63c"
+        ]
+    , n =
+        if lv > 1 then
+            70
+
+        else
+            36
+    }
+
+
+shoutSparkSpec : String -> Maybe SparkSpec
+shoutSparkSpec w =
+    case w of
+        "papi" ->
+            Just { colors = [ "#ffe066", "#ffd23f", "#fff6c8" ], n = 24 }
+
+        "mama" ->
+            Just { colors = [ "#ff6fae", "#ffb3d6", "#ffffff" ], n = 24 }
+
+        "dead" ->
+            Just { colors = [ "#b8ff9a", "#6fdc5c", "#e8ffe0" ], n = 24 }
+
+        "culo" ->
+            Just { colors = [ "#8dff7a", "#ffe066", "#ffffff" ], n = 14 }
+
+        _ ->
+            Nothing
 
 
 {-| Seat chip % inside `#felt` — same formula as `seatChip` / `guestSeatChip`.
@@ -182,7 +250,15 @@ overlayFrom events =
                     { acc | shout = Just w }
 
                 Take t ->
-                    { acc | take = Just t }
+                    { acc
+                        | take = Just t
+                        , jackpot =
+                            if t.big > 0 then
+                                Just t.big
+
+                            else
+                                acc.jackpot
+                    }
 
                 _ ->
                     acc
@@ -216,8 +292,7 @@ gateSound sound events =
             events
 
 
-{-| Port-bound media: sfx, buzz, shout (sparks). Toast + take visuals stay in Elm.
-Big takes emit a thin `jackpot` bridge for JS banner/particles until item 04.
+{-| Port-bound media: sfx, buzz, shout (audio cue until 05). Toast/take/jackpot visuals stay in Elm.
 -}
 mediaCmds : Speed -> List Fx -> List Encode.Value
 mediaCmds _ events =
@@ -227,18 +302,8 @@ mediaCmds _ events =
                 Toast _ ->
                     Nothing
 
-                Take t ->
-                    if t.big > 0 then
-                        Just
-                            (Encode.object
-                                [ ( "t", Encode.string "jackpot" )
-                                , ( "o", Encode.int t.owner )
-                                , ( "big", Encode.int t.big )
-                                ]
-                            )
-
-                    else
-                        Nothing
+                Take _ ->
+                    Nothing
 
                 _ ->
                     Just (encode fx)
