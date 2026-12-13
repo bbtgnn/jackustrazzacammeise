@@ -116,4 +116,5 @@ Boot (`public/index.html`): PeerJS CDN → `ports/media.js` → `ports/peer.js` 
 2. This file — layers and flows
 3. [GLOSSARY.md](../GLOSSARY.md) — domain language
 4. [docs/adr/](adr/) — architectural decisions
-5. Module docs + tests under `src/` / `tests/` for behaviour
+5. [READING-GUIDE.md](READING-GUIDE.md) — bottom-up, file-by-file tour for Elm newcomers
+6. Module docs + tests under `src/` / `tests/` for behaviour

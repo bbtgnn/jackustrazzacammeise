@@ -7,10 +7,11 @@ This branch (`coord/elm-rebuild`) is **local Elm development only**. It does not
 ## Reading guide
 
 1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layers, Match→Snapshot flow, port contract
-2. [GLOSSARY.md](GLOSSARY.md) — domain language (Presence, Fx, Felt, …)
-3. [docs/adr/](docs/adr/) — architectural decisions
-4. [docs/LEGGIMI.md](docs/LEGGIMI.md) — Italian notes for the live JS site
-5. [reference/oracle.html](reference/oracle.html) — rule oracle (parity source)
+2. [docs/READING-GUIDE.md](docs/READING-GUIDE.md) — bottom-up tour of every module for Elm newcomers
+3. [GLOSSARY.md](GLOSSARY.md) — domain language (Presence, Fx, Felt, …)
+4. [docs/adr/](docs/adr/) — architectural decisions
+5. [docs/LEGGIMI.md](docs/LEGGIMI.md) — Italian notes for the live JS site
+6. [reference/oracle.html](reference/oracle.html) — rule oracle (parity source)
 
 ## Local Elm
 
